@@ -26,28 +26,36 @@ async function abre(chave, cx, contexto) {
 
 export const novaChave = () => sorteia(32);
 
-export async function novoAcesso(bruta, senha, voltas = VOLTAS) {
+/** priv: chave da parte reservada da pessoa. Só a senha dela a abre; ninguém mais a recebe. */
+export async function novoAcesso(bruta, senha, voltas = VOLTAS, priv = null) {
   const id = b64(sorteia(9)).replace(/[+/]/g, 'x'), sal = sorteia(16);
-  const cx = await fecha(await chaveDaSenha(senha, sal, voltas), bruta, `painel:acesso:1:${id}:${voltas}`);
-  return { id, voltas, sal: b64(sal), ...cx };
+  const chave = await chaveDaSenha(senha, sal, voltas), cx = await fecha(chave, bruta, `painel:acesso:1:${id}:${voltas}`);
+  return { id, voltas, sal: b64(sal), ...cx, ...(priv ? { reserva: await fecha(chave, priv, `painel:reserva:1:${id}:${voltas}`) } : {}) };
 }
 
-export async function fecharDados(bruta, dados) {
+export async function fecharDados(bruta, dados, bloco = BLOCO, contexto = 'painel:dados:1') {
   const corpo = cod.encode(JSON.stringify(dados));
-  const total = Math.ceil((corpo.length + 4) / BLOCO) * BLOCO;
+  const total = Math.ceil((corpo.length + 4) / bloco) * bloco;
   const buf = new Uint8Array(total);
   new DataView(buf.buffer).setUint32(0, corpo.length);
   buf.set(corpo, 4);
-  return fecha(await chaveDados(bruta), buf, 'painel:dados:1');
+  return fecha(await chaveDados(bruta), buf, contexto);
 }
-export async function abrirDados(bruta, cx) {
-  const buf = await abre(await chaveDados(bruta), cx, 'painel:dados:1');
+export async function abrirDados(bruta, cx, contexto = 'painel:dados:1') {
+  const buf = await abre(await chaveDados(bruta), cx, contexto);
   const n = new DataView(buf.buffer, buf.byteOffset).getUint32(0);
   return JSON.parse(dec.decode(buf.subarray(4, 4 + n)));
 }
 
+// Cofre com parte reservada usa outro contexto: páginas antigas, que não a conhecem, não o abrem nem gravam por cima.
+const DADOS2 = 'painel:dados:2';
+export const abrirCofre = (bruta, cx) => abrirDados(bruta, cx, DADOS2).catch(() => abrirDados(bruta, cx));
+
+export const trancarSelo = (priv, registro, contexto) => fecharDados(priv, registro, 1024, contexto);
+export const abrirSelo = (priv, selo, contexto) => abrirDados(priv, selo, contexto);
+
 export async function montarCofre(bruta, acessos, dados) {
-  return JSON.stringify({ painel: 1, acessos, dados: await fecharDados(bruta, dados) });
+  return JSON.stringify({ painel: 1, acessos, dados: await fecharDados(bruta, dados, BLOCO, acessos.some((a) => a.reserva) ? DADOS2 : undefined) });
 }
 export function lerCofre(texto) {
   const c = JSON.parse(texto);
@@ -58,9 +66,10 @@ export function lerCofre(texto) {
 /** Tenta a senha em cada acesso. Devolve null se nenhuma abrir. */
 export async function abrirComSenha(cofre, senha) {
   for (const a of cofre.acessos) {
-    let bruta;
-    try { bruta = await abre(await chaveDaSenha(senha, deB64(a.sal), a.voltas), a, `painel:acesso:1:${a.id}:${a.voltas}`); } catch { continue; }
-    return { bruta, acesso: a.id, dados: await abrirDados(bruta, cofre.dados) };
+    let bruta, chave, priv = null;
+    try { chave = await chaveDaSenha(senha, deB64(a.sal), a.voltas); bruta = await abre(chave, a, `painel:acesso:1:${a.id}:${a.voltas}`); } catch { continue; }
+    if (a.reserva) try { priv = await abre(chave, a.reserva, `painel:reserva:1:${a.id}:${a.voltas}`); } catch { /* o cofre comum abre mesmo assim */ }
+    return { bruta, priv, acesso: a.id, dados: await abrirCofre(bruta, cofre.dados) };
   }
   return null;
 }
@@ -73,18 +82,20 @@ export function problemaSenha(s) {
   return null;
 }
 
+/** Texto do registro para comparar: a posição do carimbo (u) entre os campos não importa. */
+const texto = ({ u, ...r }) => JSON.stringify(r) + u;
 /** Junta duas versões: em cada registro vale a alteração mais recente. */
 export function juntar(a, b) {
   const itens = { ...a.itens };
   for (const [id, r] of Object.entries(b.itens)) {
     const atual = itens[id];
-    if (!atual || r.u > atual.u || (r.u === atual.u && JSON.stringify(r) > JSON.stringify(atual))) itens[id] = r;
+    if (!atual || r.u > atual.u || (r.u === atual.u && texto(r) > texto(atual))) itens[id] = r;
   }
   return { versao: 1, itens };
 }
 export const iguais = (a, b) => {
   const ka = Object.keys(a.itens), kb = Object.keys(b.itens);
-  return ka.length === kb.length && ka.every((k) => b.itens[k] && JSON.stringify(a.itens[k]) === JSON.stringify(b.itens[k]));
+  return ka.length === kb.length && ka.every((k) => b.itens[k] && texto(a.itens[k]) === texto(b.itens[k]));
 };
 
 /* Caixa de entrada: quem tem o código público só consegue trancar; só quem abre o cofre (onde fica a parte privada) destranca.

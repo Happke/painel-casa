@@ -1,0 +1,45 @@
+// Nomes e valores inventados.
+import test from 'node:test'; import assert from 'node:assert/strict';
+import * as K from '../js/cofre.js'; import * as R from '../js/reserva.js'; import * as C from '../js/calc.js';
+const V = 1000;
+const base = () => ({ versao: 1, itens: { config: { k: 'config', inicio: '2026-12-21', inicios: { p1: 21, p2: 1, nos: 21 }, nomes: { p1: 'Ana', p2: 'Bia' }, u: 1 }, r: { k: 'receita', dono: 'p1', desc: 'Salário', valor: 100000, dia: 21, u: 1 },
+  d1: { k: 'desconto', dono: 'p1', desc: 'Imposto', valor: 20000, dia: 21, u: 1 }, d2: { k: 'desconto', dono: 'p1', desc: 'Acordo Secreto', valor: 7777, dia: 21, u: 1 }, v: { k: 'divida', desc: 'Acordo Secreto', valor: 555555, u: 1 }, w: { k: 'divida', desc: 'Banco', valor: 999, u: 1 },
+  pg: { k: 'pago', conta: 'd2', mes: '2026-12', valor: 8888, u: 2 }, cx: { k: 'caixa', pub: 'a', priv: 'segredo-da-caixa', u: 1 } } });
+const tot = (d, visao) => C.calcular(d, { visao, dataRef: '2026-12-30', hoje: '2026-12-30' }).totais;
+test('o outro vê só a soma, e os totais são iguais para os dois', async () => {
+  const priv = K.novaChave(), d = R.prepara(base(), 'p1'), fora = await R.selar(d, 'p1', priv, new Map()), txt = JSON.stringify(fora);
+  assert.ok(!/Acordo|Imposto|"valor":(7777|8888|555555|20000)\b|segredo/.test(txt)); assert.match(txt, /Banco/);
+  for (const v of ['p1', 'nos']) assert.deepEqual([tot(fora, v).descontos, tot(fora, v).liquido, tot(fora, v).limiteHoje], [tot(d, v).descontos, tot(d, v).liquido, tot(d, v).limiteHoje]);
+  assert.equal(tot(d, 'p1').descontos, 28888);
+  const outro = await R.desselar(fora, 'p2', K.novaChave(), new Map()); assert.equal(outro.presos, 0); assert.ok(K.iguais(outro.dados, fora));
+  const volta = await R.desselar(fora, 'p1', priv, new Map()); assert.ok(K.iguais(volta.dados, d)); assert.equal(volta.aberto, false); assert.ok(K.iguais(R.prepara(volta.dados, 'p1'), d));
+  const semChave = await R.desselar(fora, 'p1', K.novaChave(), new Map()); assert.equal(semChave.presos, 5); assert.equal(tot(semChave.dados, 'p1').descontos, 28888);
+});
+test('a marca de reservado permanece, e só o que mudou é trancado de novo', async () => {
+  const priv = K.novaChave(), c = new Map(), d = R.prepara(base(), 'p1'), a = await R.selar(d, 'p1', priv, c), e = { ...d, itens: { ...d.itens, d2: { k: 'desconto', x: true, u: 9 } } }, p = R.prepara(e, 'p1'), b = await R.selar(p, 'p1', priv, c);
+  assert.equal(b.itens.v.k, 'selado'); assert.equal(a.itens.v, b.itens.v); assert.ok(b.itens.soma_p1.u > (a.itens.soma_p1.u)); assert.ok(!JSON.stringify(b).includes('Acordo'));
+  const j = K.juntar(a, b); assert.equal(j.itens.d2.x, true);
+});
+test('a chave da parte reservada só abre com a senha da pessoa', async () => {
+  const bruta = K.novaChave(), p1 = K.novaChave(), p2 = K.novaChave(), a1 = await K.novoAcesso(bruta, 'senha-da-ana-longa', V, p1), a2 = await K.novoAcesso(bruta, 'senha-da-bia-longa', V, p2);
+  const c = K.lerCofre(await K.montarCofre(bruta, [a1, a2], { versao: 1, itens: {} })), x = await K.abrirComSenha(c, 'senha-da-bia-longa'); assert.deepEqual(x.priv, p2); assert.deepEqual((await K.abrirComSenha(c, 'senha-da-ana-longa')).priv, p1);
+});
+test('dias diferentes, data única e início: a soma por ciclo bate nas duas visões, mesmo com ciclos diferentes', async () => {
+  const b = base(); b.itens.config.inicios = { p1: 5, p2: 1, nos: 21 };
+  Object.assign(b.itens, { d3: { k: 'desconto', dono: 'p1', desc: 'A', valor: 300, dia: 3, u: 1 }, d4: { k: 'desconto', dono: 'p1', desc: 'B', valor: 50, data: '2027-01-15', u: 1 }, d5: { k: 'desconto', dono: 'p1', desc: 'C', valor: 7, dia: 28, de: '2027-02-01', u: 1 } });
+  const d = R.prepara(b, 'p1'), fora = await R.selar(d, 'p1', K.novaChave(), new Map());
+  for (const v of ['p1', 'nos']) for (const dataRef of ['2026-12-30', '2027-01-10', '2027-01-25', '2027-02-28', '2027-06-01']) { const t = (x) => C.calcular(x, { visao: v, dataRef, hoje: '2026-12-30' }).totais.descontos; assert.equal(t(fora), t(d), v + dataRef); }
+});
+test('pagamento de desconto já apagado também fica reservado', async () => {
+  const b = base(); b.itens.d2 = { k: 'desconto', x: true, u: 3 };
+  assert.equal((await R.selar(R.prepara(b, 'p1'), 'p1', K.novaChave(), new Map())).itens.pg.k, 'selado');
+});
+test('versão antiga não abre o cofre com parte reservada; a nova abre os dois', async () => {
+  const bruta = K.novaChave(), a = await K.novoAcesso(bruta, 'senha-da-ana-longa', V, K.novaChave()), velho = await K.novoAcesso(bruta, 'senha-da-ana-longa', V), d = { versao: 1, itens: { a: { k: 'dia', u: 1 } } };
+  const c2 = K.lerCofre(await K.montarCofre(bruta, [a], d)), c1 = K.lerCofre(await K.montarCofre(bruta, [velho], d));
+  await assert.rejects(K.abrirDados(bruta, c2.dados)); assert.deepEqual(await K.abrirCofre(bruta, c2.dados), d); assert.deepEqual(await K.abrirDados(bruta, c1.dados), d); assert.deepEqual(await K.abrirCofre(bruta, c1.dados), d);
+});
+test('a posição do carimbo não conta como mudança; detalhe trancado não é sobrescrito por importação', () => {
+  assert.ok(K.iguais({ itens: { a: { k: 'gasto', u: 1, valor: 2 } } }, { itens: { a: { k: 'gasto', valor: 2, u: 1 } } })); assert.ok(!K.iguais({ itens: { a: { u: 1, valor: 2 } } }, { itens: { a: { valor: 3, u: 1 } } }));
+  const p = C.planejaEntrada({ itens: { d1: { k: 'selado', de: 'p1', iv: 'x', ct: 'y', u: 1 } } }, { d1: { k: 'desconto', dono: 'p1', desc: 'X', valor: 1 } }, false); assert.equal(p.regs.length, 0); assert.equal(p.mantidos.length, 1);
+});
