@@ -213,10 +213,15 @@ test('recomeço da classificação: só até a data, guarda o que foi explicado 
   for (const x of r.compras) itens[x.id] = x.depois; assert.equal(C.recomeco({ itens }, m).compras.length, 0);
   assert.equal(C.planejaEntrada({ itens: { z: { k: 'regra', u: 5, loja: 'x', para: 'feito' } } }, { z: { k: 'regra', loja: 'x', para: 'pendente' } }, true).regs.length, 0);
 });
-test('pizza das médias: cor fixa por categoria, pontual fora, excesso e menores à vista', () => {
-  const r = C.fatias([{ cat: 'A', media: 600, real: 300, pontual: 0 }, { cat: 'B', media: 200, real: 760, pontual: 500 }, { cat: 'X', media: 150, real: 0, pontual: 0 }, { cat: 'Y', media: 50, real: 40, pontual: 0 }, { cat: 'Z', media: 0, real: 60, pontual: 0 }], ['B', 'Vazia', 'A']);
-  assert.deepEqual(r.fatias.map((f) => [f.cat, f.cor, f.pct]), [['B', 1, 130], ['A', 3, 50], ['Demais', 0, 50]]); assert.deepEqual([r.media, r.usado, r.pct], [1000, 660, 66]);
-  assert.equal(C.fatias([], ['A']).pct, null);
+test('quadro das variáveis: pontual só no orçamento, excesso sem fatia negativa e categoria sem média', () => {
+  const cat = (c, media, real, pontual = 0) => ({ cat: c, media, real, pontual }), g = (c, data) => ({ data, item: { cat: c } });
+  const R = { categorias: [cat('A', 600, 300), cat('B', 200, 760, 500), cat('C', 100, 95), cat('D', 0, 60), cat('E', 0, 40, 40), cat('F', 0, 0), cat('G', 0, 25, 25)], gastos: [g('A', '2030-01-02'), g('B', '2030-01-02'), g('A', '2030-01-05'), { data: '2030-01-03', item: { cat: 'G', regular: true } }], totais: { real: 1280, media: 900, disponivelF: 1000 } };
+  const q = C.quadroVariaveis(R);
+  assert.deepEqual(q.cats.map((c) => [c.cat, c.estado, c.feito, c.passou]), [['A', 'dentro', 300, 0], ['B', 'passou', 260, 60], ['C', 'perto', 95, 0], ['D', 'semmedia', 60, 60], ['E', 'pontual', 0, 0], ['G', 'regular', 0, 0]]);
+  assert.deepEqual(q.cats[0].gastos.map((x) => x.data), ['2030-01-05', '2030-01-02']);
+  assert.deepEqual([q.estimado.feito, q.estimado.resta, q.estimado.pct], [715, 185, 79]);
+  assert.deepEqual([q.orcamento.feito, q.orcamento.resta, q.orcamento.passou, q.orcamento.fracao], [1280, 0, 280, 1]);
+  const v = C.quadroVariaveis({ categorias: [], gastos: [], totais: { real: 0, media: 0, disponivelF: 500 } }); assert.deepEqual([v.orcamento.fracao, v.orcamento.resta, v.estimado.pct], [0, 500, null]);
 });
 test('regra com nome próprio: troca o nome uma vez e o extrato repetido ainda é reconhecido', () => {
   const rs = [{ k: 'regra', loja: 'nome:r', nomes: ['loja de selos'], para: 'titular', nome: 'COFRE', cat: 'Reserva', pontual: true }], g = { k: 'gasto', dono: 'aberto', cat: 'Outros', data: '2026-10-01', valor: 900, desc: 'ACME LOJA DE SELOS S/A', portador: 'p1', sug: 'p2' };

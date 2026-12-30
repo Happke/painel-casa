@@ -1,8 +1,8 @@
-import * as C from './calc.js?v=34';
-import * as K from './cofre.js?v=34';
-import * as R from './reserva.js?v=34';
-import { origem, lerNuvem, gravarNuvem, codigoDe, linkPessoal } from './nuvem.js?v=34';
-import { interpretar, sugerirCategoria, textoDoArquivo } from './leitura.js?v=34';
+import * as C from './calc.js?v=35';
+import * as K from './cofre.js?v=35';
+import * as R from './reserva.js?v=35';
+import { origem, lerNuvem, gravarNuvem, codigoDe, linkPessoal } from './nuvem.js?v=35';
+import { interpretar, sugerirCategoria, textoDoArquivo } from './leitura.js?v=35';
 
 const { reais, lerValor, lista } = C;
 const TRANCA_MIN = 15;
@@ -494,36 +494,48 @@ function telaPainel(R, cfg) {
     barra([t.descontos !== 0 && h('button', { class: 'mm', 'aria-expanded': String(verBruta), 'aria-label': verBruta ? 'Esconder receita bruta e descontos legais' : 'Mostrar receita bruta e descontos legais', onclick: () => { verBruta = !verBruta; desenha(); } }, verBruta ? '−' : '+'), verBruta && t.descontos !== 0 ? '= Receita líquida' : 'Receita líquida'], t.liquido, 't-real'),
     barra('− Contas fixas', t.fixas, 't-sai'), barra('− Variáveis (real + previsão)', t.disponivel - sobraFinal, 't-sai'), barra(sobraFinal < 0 ? '= Falta' : '= Sobra', Math.abs(sobraFinal), sobraFinal < 0 ? 't-falta' : 't-sobra'),
     T.visao !== 'nos' && h('p', { class: 'peq leve' }, `Das despesas do casal entra aqui a parte de ${nomeDono(T.visao)}: o que pagou de fato ou, enquanto isso não for anotado, o que lhe cabe pela regra do local.`));
-  const usado = (c) => c.real - c.pontual, mc = Math.max(1, ...R.categorias.map((c) => Math.max(c.media, usado(c)))), pontuais = R.categorias.reduce((a, c) => a + c.pontual, 0);
-  const ordem = C.calcular(S.dados, { visao: 'nos', dataRef: T.ref, hoje }).categorias.filter((c) => c.media > 0).sort((a, b) => b.media - a.media).slice(0, 6).map((c) => c.cat), corCat = (c) => ordem.indexOf(c) + 1;
-  const cats = h('section', { class: 'folha' }, h('h2', {}, 'Variáveis por categoria'), R.categorias.length ? [pizza(C.fatias(R.categorias, ordem), R.ciclo, hoje, pontuais), R.categorias.filter((c) => c.media || c.real).map((c) => { const u = usado(c), p = c.media > 0 ? Math.round((u / c.media) * 100) : null, passou = p > 100 || (p === null && u > 0);
-    return h('div', { class: 'barra' }, h('div', { class: 'cab' }, h('span', {}, h('i', { class: `cor f${corCat(c.cat)}` }), c.cat), h('strong', { class: `num${passou ? ' passou' : ''}` }, p === null ? (u > 0 ? 'sem média' : '') : `${passou ? '↑ ' : ''}${p}%`)),
-      h('div', { class: 'peq' }, (u !== 0 || c.media !== 0 || !c.pontual) && `${reais(u)} de ${reais(c.media)}`, passou && p !== null && `, passou ${reais(u - c.media)}`, c.pontual !== 0 && h('span', { class: 'leve' }, `${u !== 0 || c.media !== 0 ? ', mais ' : ''}${reais(c.pontual)} em lançamento pontual`)),
-      h('div', { class: 'trilho' }, h('span', { class: 't-prev', larg: `${(Math.max(0, c.media) / mc) * 100}%` }), h('span', { class: 't-real', larg: `${(Math.max(0, u) / mc) * 100}%` }))); })] : h('p', { class: 'leve' }, 'Sem gastos variáveis nesta visão.'),
-  R.categorias.length > 0 && h('p', { class: 'peq leve' }, 'Barra forte: já gasto. Barra fraca: média do mês.'));
+  const cats = folhaVariaveis(R, hoje);
   return [folhaCaixa(), folhaConferir(), noCiclo && T.visao === S.eu && folhaDinheiro(), topo, pend, h('div', { class: 'grade' }, h('div', {}, cal, T.filtro !== 'individual' && folhaCasal()), h('div', {}, caminho, T.visao === S.eu && [folhaLimite(), folhaGuardado()], cats))];
 }
 
 const svg = (tag, props, ...filhos) => { const e = document.createElementNS('http://www.w3.org/2000/svg', tag); for (const [k, v] of Object.entries(props)) e.setAttribute(k, v); e.append(...filhos.flat(3).filter(Boolean)); return e; };
-/** Pizza das médias: cada fatia pesa o que a categoria pesa na média do mês; a parte forte já foi gasta. */
-function pizza(P, ciclo, hoje, pontuais) {
-  if (!P.media) return null;
-  const dias = Math.min(ciclo.n, Math.max(0, Math.round((Date.parse(hoje) - Date.parse(ciclo.ini)) / 864e5) + 1)), tempo = Math.round((dias / ciclo.n) * 100);
-  const pt = (r, a) => { const x = (a - 90) * Math.PI / 180; return `${(120 + r * Math.cos(x)).toFixed(2)} ${(105 + r * Math.sin(x)).toFixed(2)}`; };
-  const arco = (r, a, b, cl) => (b - a > 0.2 ? svg('path', { d: `M${pt(r, a)}A${r} ${r} 0 ${b - a > 180 ? 1 : 0} 1 ${pt(r, Math.min(b, a + 359.9))}`, class: cl }) : null);
-  const diz = (f) => `${f.cat}: ${f.pct}% da média, ${reais(f.usado)} de ${reais(f.media)}`, nota = h('p', { class: 'peq centro', role: 'status' }, 'Toque em uma fatia para ver os valores.');
-  let ang = 0; const vao = P.fatias.length > 1 ? 1.2 : 0;
-  const desenho = P.fatias.map((f) => {
-    const a = ang + vao, b = ang + f.peso * 360 - vao, meio = ang + f.peso * 180; ang += f.peso * 360; if (b <= a) return null;
-    const [x, y] = pt(91, meio).split(' ');
-    const g = svg('g', { class: `fatia f${f.cor}` }, svg('title', {}, diz(f)), arco(64, a, b, 'resta'), arco(64, a, a + (b - a) * Math.min(1, Math.max(0, f.pct / 100)), 'gasto'), f.pct > 100 && arco(85, a, b, 'alem'),
-      f.peso > 0.045 && svg('text', { x, y: +y + (y < 40 ? -4 : y > 170 ? 9 : 4), 'text-anchor': Math.abs(x - 120) < 14 ? 'middle' : x > 120 ? 'start' : 'end', class: f.pct > 100 ? 'passou' : '' }, `${f.pct}%`));
-    g.addEventListener('click', () => { nota.textContent = `${diz(f)}.`; }); return g;
-  });
-  const dif = P.pct - tempo, ritmo = hoje > ciclo.fim ? '' : hoje < ciclo.ini ? 'O ciclo ainda não começou.' : `Já ${dias === 1 ? 'passou 1 dia' : `passaram ${dias} dias`} de ${ciclo.n} (${tempo}% do ciclo). ${Math.abs(dif) <= 3 ? 'O gasto segue o ritmo do tempo.' : dif > 0 ? 'O gasto está mais rápido que o tempo.' : 'O gasto está mais lento que o tempo.'}`;
-  return h('div', { class: 'pizza' }, svg('svg', { viewBox: '-12 0 264 210', role: 'img', 'aria-label': `Usado ${P.pct}% da média do mês. ${P.fatias.map(diz).join('; ')}` }, desenho, svg('text', { x: 120, y: 107, 'text-anchor': 'middle', class: 'meio' }, `${P.pct}%`), svg('text', { x: 120, y: 123, 'text-anchor': 'middle', class: 'sub' }, 'da média')),
-    nota, h('p', {}, h('strong', {}, `${reais(P.usado)} de ${reais(P.media)}. `), ritmo), pontuais !== 0 && h('p', { class: 'peq' }, `Lançamentos pontuais, fora desta conta: ${reais(pontuais)}.`),
-    h('p', { class: 'peq leve' }, 'O tamanho da fatia é o peso da categoria na média do mês. Cor forte: já gasto. Cor fraca: ainda cabe. Risco vermelho por fora: passou da média.', P.fatias.some((f) => f.cor === 0) && ' Em cinza, as categorias menores juntas.'));
+/** Pizza de duas fatias. `fracao` é a parte já feita; `clF` e `clR` são as cores do feito e do que resta. */
+function pizza(fracao, clF, clR, diz) {
+  const f = fracao > 0 && fracao < 0.015 ? 0.015 : fracao < 1 && fracao > 0.985 ? 0.985 : fracao, pt = (r, a) => `${(60 + r * Math.sin(a * 2 * Math.PI)).toFixed(2)} ${(60 - r * Math.cos(a * 2 * Math.PI)).toFixed(2)}`;
+  const fatia = (a, b, cl) => (b - a >= 1 ? svg('circle', { cx: 60, cy: 60, r: 57, class: cl }) : b > a ? svg('path', { d: `M60 60L${pt(57, a)}A57 57 0 ${b - a > 0.5 ? 1 : 0} 1 ${pt(57, b)}Z`, class: cl }) : null);
+  const rot = (a, b, cl) => { if (b - a < 0.12) return null; const [x, y] = b - a >= 1 ? [60, 60] : pt(34, (a + b) / 2).split(' '); return svg('text', { x, y: +y + 5, 'text-anchor': 'middle', class: `t-${cl}` }, `${Math.round((b - a) * 100)}%`); };
+  return svg('svg', { viewBox: '0 0 120 120', role: 'img', 'aria-label': diz, class: 'pizza' }, fatia(0, f, clF), fatia(f, 1, clR), fracao < 1 && rot(0, f, clF), rot(f, 1, clR), fracao >= 1 && svg('text', { x: 60, y: 65, 'text-anchor': 'middle', class: `t-${clF}` }, '100%'));
+}
+const rs = (v) => reais(v).replace(' ', '\u00a0'); // o valor não se separa do R$ na quebra de linha
+const catAberta = new Set(); // categorias abertas no quadro das variáveis
+const ESTADO = { dentro: ['✓', 'dentro'], perto: ['=', 'quase na média'], passou: ['↑', 'passou'], semmedia: ['•', 'sem média'], pontual: ['•', 'só pontual'], regular: ['•', 'pagamento regular'] };
+/** Variáveis por categoria: duas pizzas do total e, embaixo, cada categoria fechada, com + para ver a pizza e os gastos dela. */
+function folhaVariaveis(R, hoje) {
+  const Q = C.quadroVariaveis(R), titulo = h('h2', {}, 'Variáveis por categoria'); if (!Q.cats.length) return h('section', { class: 'folha' }, titulo, h('p', { class: 'leve' }, 'Sem gastos variáveis nesta visão.'));
+  const leg = (cl, nome, v) => h('div', { class: 'leg' }, h('i', { class: `cor k-${cl}` }), h('span', {}, nome, h('strong', { class: 'num' }, rs(v))));
+  const acabou = hoje > R.ciclo.fim, dias = Math.min(R.ciclo.n, Math.max(0, Math.round((Date.parse(hoje) - Date.parse(R.ciclo.ini)) / 864e5) + 1)), tempo = Math.round((dias / R.ciclo.n) * 100);
+  const quadro = (nome, sobre, x, clF, clR, rF, rR, rP, rT) => h('div', { class: 'duo' }, h('h3', {}, nome), h('p', { class: 'peq leve' }, sobre), pizza(x.fracao, clF, clR, `${nome}. ${rF}: ${rs(x.feito)}. ${x.passou ? `${rP}: ${rs(x.passou)}` : `${rR}: ${rs(x.resta)}`}. ${rT}: ${rs(x.total)}.`),
+    leg(clF, rF, x.feito), !x.passou && leg(clR, rR, x.resta), x.passou > 0 && h('p', { class: 'passou' }, h('strong', {}, `↑ ${rP} ${rs(x.passou)}`)), h('p', { class: 'peq leve' }, `${rT}: ${rs(x.total)}`));
+  const din = !acabou && dias > 0 && T.visao === S.eu && T.filtro === 'tudo' ? C.dinheiroAte(S.dados, S.eu, hoje) : null;
+  const cat = (c) => {
+    const [s, diz] = ESTADO[c.estado], corpo = h('div', { class: 'dentro' }), bt = h('button', { class: 'item cat', onclick: () => { if (!catAberta.delete(c.cat)) catAberta.add(c.cat); mostra(); } });
+    const mostra = () => {
+      const ab = catAberta.has(c.cat); bt.setAttribute('aria-expanded', String(ab)); corpo.hidden = !ab;
+      bt.replaceChildren(h('span', { class: 'sinal', 'aria-hidden': 'true' }, ab ? '−' : '+'), h('span', {}, h('strong', {}, c.cat), h('small', {}, c.estado === 'regular' ? `${rs(c.pontual)}, com previsão em Contas` : c.estado === 'pontual' ? rs(c.pontual) : [c.total > 0 ? `${rs(c.feito)} de ${rs(c.total)}` : rs(c.feito), c.pontual !== 0 && `, mais ${rs(c.pontual)} pontual`])), h('span', { class: `estado e-${c.estado}` }, `${s} ${diz}`, c.passou > 0 && c.total > 0 && ` ${rs(c.passou)}`));
+      if (ab && !corpo.childNodes.length) corpo.append(...[c.total > 0 ? h('div', { class: 'pz' }, pizza(c.fracao, 'vm', 'vd', `${c.cat}: gasto ${rs(c.feito)} de ${rs(c.total)}`), h('div', {}, leg('vm', 'Já gasto', c.feito), c.passou ? h('p', { class: 'passou' }, h('strong', {}, `↑ Passou ${rs(c.passou)} da média`)) : leg('vd', 'Ainda cabe na média', c.resta), h('p', { class: 'peq leve' }, `Média do mês: ${rs(c.total)}`))) : h('p', { class: 'peq leve' }, c.estado === 'regular' ? 'Pagamento regular com previsão própria nas contas do ciclo, por isso não usa média.' : 'Esta categoria não tem média do mês, então não há pizza para comparar.'),
+        c.pontual !== 0 && c.total > 0 && h('p', { class: 'peq leve' }, `Os pontuais (${rs(c.pontual)}) ficam fora desta pizza, porque não entram na média.`),
+        ...c.gastos.map((g) => h('button', { class: `item borda${corDe(g.item)}`, onclick: () => formGasto(comId(g.item)) }, h('span', {}, g.item.desc, sinalDe(g.item), h('small', {}, `${curta(g.data)} · ${selo(g.item, g.reg)}${g.item.regular ? ' · regular' : g.item.pontual ? ' · pontual' : ''}`)), h('span', { class: 'num' }, rs(g.parte)))),
+        !c.gastos.length && h('p', { class: 'peq leve' }, 'Nenhum gasto lançado neste ciclo.')].filter(Boolean));
+    };
+    mostra(); return h('div', { class: 'catg' }, bt, corpo);
+  };
+  return h('section', { class: 'folha' }, titulo, h('div', { class: 'duos' },
+    quadro('Realizado x estimado', 'O gasto do dia a dia diante da média do mês.', Q.estimado, 'az', 'azf', 'Realizado', 'Falta para a média', 'Passou da média em', 'Estimado'),
+    quadro(acabou ? 'Gasto x o que sobrou' : 'Gasto x ainda dá para gastar', 'Tudo que já saiu diante do que cabe no orçamento do ciclo.', Q.orcamento, 'vm', 'vd', 'Já gasto', acabou ? 'Sobrou' : 'Ainda dá para gastar', 'Passou do que cabia em', 'Cabe no ciclo')),
+  !acabou && dias > 0 && h('p', { class: 'peq' }, `Já ${dias === 1 ? 'passou 1 dia' : `passaram ${dias} dias`} de ${R.ciclo.n} (${tempo}% do ciclo).`),
+  din && din.total < Q.orcamento.resta && h('p', { class: 'peq' }, `A fatia verde é pelo orçamento. No dinheiro que existe até ${curta(din.fim)}, cabem ${rs(Math.max(0, din.total))}. Siga o menor dos dois.`),
+  Q.pontual !== 0 && h('p', { class: 'peq leve' }, `Os lançamentos pontuais e os regulares com previsão própria (${rs(Q.pontual)}) entram só na segunda pizza, porque não fazem parte da média.`),
+  h('h3', { class: 'espaco' }, 'Cada categoria'), Q.cats.map(cat));
 }
 
 /* ---------- classificar compras ---------- */
