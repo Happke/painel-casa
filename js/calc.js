@@ -162,7 +162,17 @@ export function pessoasAtivas(dados) {
   return a.length ? a : ['p1'];
 }
 
+/** `config.coberto[pessoa]` guarda, por cartão ou conta, até que data os extratos já foram lançados. Só vale até onde todos chegam. */
+export function cobertoAte(cfg, quem) { const l = Object.values(cfg.coberto?.[quem] || {}); return l.length ? l.reduce((a, b) => (a < b ? a : b)) : null; }
+/** Cartões e contas cujo extrato ainda não chega a esta data. */
+export const extratosQueFaltam = (cfg, quem, data) => Object.entries(cfg.coberto?.[quem] || {}).filter(([, d]) => d < data).map(([f]) => f);
+/** Nova cobertura depois de lançar um extrato inteiro daquele cartão ou conta. Só avança, e só para o que a pessoa acompanha. Devolve null se nada muda. */
+export function avancaCobertura(cfg, quem, forma, data) {
+  const atual = cfg.coberto?.[quem] || {}, f = Object.keys(atual).find((x) => mesmaForma(x, forma));
+  return f && data > atual[f] ? { ...cfg.coberto, [quem]: { ...atual, [f]: data } } : null;
+}
 /** Um dia está concretizado quando cada pessoa da visão o fechou ou, já passado, lançou gasto nele.
+ *  Dia passado que os extratos já cobrem, sem gasto neles, conta como zero sem ninguém precisar dizer.
  *  Hoje segue em aberto até ser fechado, porque ainda pode haver gasto. */
 function diasConcretizados(dados, visao, hoje) {
   const pessoas = visao === 'nos' ? pessoasAtivas(dados) : [visao], cfg = config(dados);
@@ -173,7 +183,8 @@ function diasConcretizados(dados, visao, hoje) {
     if (visao !== 'nos' && dono === 'casal' && i.valor && parteDe(i.valor, i, visao, cfg, i) === 0) continue; // coube inteira ao outro e nem aparece nesta visão
     for (const p of pessoas) if (dono === p || dono === 'casal' || (visao === 'nos' && !pessoas.includes(dono))) por[p].add(i.data);
   }
-  return (d) => pessoas.every((p) => por[p].has(d));
+  const desde = cfg.historico || cfg.inicio || '', ate = Object.fromEntries(pessoas.map((p) => [p, cobertoAte(cfg, p)]));
+  return (d) => pessoas.every((p) => por[p].has(d) || (ate[p] && d < hoje && d >= desde && d <= ate[p]));
 }
 
 /** Média mensal por categoria e dono: base informada + ciclos já encerrados e inteiramente lançados. */
@@ -509,6 +520,10 @@ export function planejaEntrada(dados, novo, estrito) {
       if (r.indices) { const meses = new Map([...r.indices, ...(a.indices || [])].map((i) => [i.mes, i])); r.indices = [...meses.values()].sort((x, y) => (x.mes < y.mes ? -1 : 1)); }
     }
     if (a && !a.x && ['guardado', 'limite', 'saldo'].includes(a.k) && r.data && a.data > r.data) { delete r.data; delete r.valor; delete r.usado; } // posição mais nova que a do envio
+    if (a?.k === 'config' && a.coberto && r.coberto) { // o extrato mais recente de cada conta vale, venha de onde vier
+      const junto = {}; for (const c of [a.coberto, r.coberto]) for (const [q, l] of Object.entries(c)) for (const [f, d] of Object.entries(l)) { junto[q] ||= {}; if (!(junto[q][f] >= d)) junto[q][f] = d; }
+      r.coberto = junto;
+    }
     if (a?.k === 'selado' && !a.x) { p.mantidos.push([id, r]); continue; } // detalhe trancado que esta senha não abre
     if (a?.k === 'regra' && !a.x && a.para === 'feito') continue; // acerto único já respondido
     if (r.x) { if (a && !a.x) { if (r.k === 'gasto' && a.cartao && a.dono !== 'aberto') p.mantidos.push([id, a]); else { p.regs.push({ id, k: a.k, x: true }); p.retirados.push([id, a]); } } else if (!a && !estrito) p.regs.push({ id, k: r.k, x: true }); continue; }
