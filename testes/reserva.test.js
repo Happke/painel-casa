@@ -90,3 +90,23 @@ test('compra informada antes da fatura: a mesma compra na fatura não entra de n
   const p = (x, y = {}) => C.planejaEntrada({ itens: { a: { ...g, ...y } } }, { b: { ...n, ...x } }, true);
   assert.deepEqual([p({}).repetidas.length, p({ data: '2026-12-31' }).duvidas.length, p({ data: '2026-12-31' }, { informado: undefined }).novos.length], [1, 1, 1]);
 });
+test('dinheiro até o próximo salário: saldo e reserva, menos contas e o que o cartão não cobre; gasto lançado diminui', async () => {
+  const itens = { config: { k: 'config', inicios: { p1: 21, p2: 21, nos: 21 }, inicio: '2026-12-21' }, sc: { k: 'saldo', dono: 'p1', desc: 'Conta Zeta', forma: 'Conta Z', valor: 100000, data: '2026-12-30', u: 1 }, gz: { k: 'guardado', dono: 'p1', desc: 'Cofre', valor: 50000, usado: 10000, forma: 'Cartão G', data: '2026-12-30', u: 1 },
+    lz: { k: 'limite', dono: 'p1', desc: 'Cartão', forma: 'Cartão Z', valor: 20000, data: '2026-12-30', fecha: '2027-01-12', previstas: [{ dia: 3, desc: 'Assinatura', valor: 15000 }, { dia: 15, desc: 'Outra', valor: 9000 }, { dia: 25, desc: 'Fora do prazo', valor: 900 }], u: 1 },
+    f1: { k: 'fixa', dono: 'p1', desc: 'Conta de luz', cat: 'x', valor: 15000, dia: 10, status: 'ativa', u: 1 }, f2: { k: 'fixa', dono: 'p1', desc: 'No cartão', cat: 'x', valor: 15000, dia: 3, forma: 'Cartão Z', status: 'ativa', u: 1 }, f3: { k: 'fixa', dono: 'p1', desc: 'Não conta', cat: 'x', valor: 777, dia: 5, status: 'ativa', foraCaixa: true, u: 1 } };
+  const D = (x, h, i = itens) => C.dinheiroAte({ itens: { ...i, ...x } }, 'p1', h), a = D({}, '2026-12-30');
+  assert.deepEqual([a.total, a.dias, a.meta, a.cartao[0].falta, a.contas.length], [121000, 21, 5761, 4000, 2]);
+  const g = (x) => ({ k: 'gasto', dono: 'p1', cat: 'y', desc: 'loja', valor: 3000, data: '2027-01-02', quem: 'p1', ...x });
+  const b = D({ g1: g({ forma: 'conta z' }), g2: g({ forma: 'Dinheiro' }), g3: g({ forma: 'Cartão G' }), g4: g({ forma: 'Cartão Z' }), g5: g({ data: '2026-12-30' }) }, '2027-01-02');
+  assert.deepEqual([b.total, b.dias, b.meta, b.gastoHoje], [109000, 19, 6368, 12000]);
+  assert.equal(D({ p: { k: 'pago', conta: 'f1', mes: '2027-01', valor: 16000, u: 1e6 } }, '2027-01-02').total, 120000); // paga depois do saldo: continua descontada, pelo valor real
+  assert.equal(D({ p: { k: 'pago', conta: 'f1', mes: '2027-01', valor: 16000, u: 2 } }, '2027-01-02').total, 136000); // já estava paga quando o saldo foi informado
+  assert.equal(C.dinheiroAte({ itens }, 'p2', '2026-12-30'), null);
+  const fora = await R.selar(R.prepara({ versao: 1, itens }, 'p1'), 'p1', K.novaChave(), new Map()); assert.ok(!/Conta Zeta|100000/.test(JSON.stringify(fora)));
+});
+test('envio repetido não volta atrás no saldo mais novo nem na escolha de contar uma conta', () => {
+  const s = { k: 'saldo', dono: 'p1', desc: 'Conta Zeta', valor: 100, data: '2026-12-30' }, f = { k: 'fixa', dono: 'p1', desc: 'Conta', cat: 'x', valor: 5, dia: 3, foraCaixa: true };
+  const D = (x) => ({ itens: { s: { ...s, ...x }, f: { ...f, foraCaixa: false } } });
+  assert.equal(C.planejaEntrada(D({ valor: 70, data: '2027-01-02' }), { s, f }, true).regs.length, 0);
+  assert.equal(C.planejaEntrada(D({ valor: 70 }), { s, f }, true).regs[0].valor, 100);
+});

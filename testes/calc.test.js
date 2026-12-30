@@ -291,3 +291,7 @@ test('estimativa de juros do atraso: por dia, até a data e IOF', () => {
   assert.deepEqual(C.estimaJuros({ valor: 100000, taxaMes: 1500, venc: '2026-12-22', jurosAte: '2027-01-11' }), { dias: 20, porDia: 500, juros: 10000, iof: 544 });
   assert.equal(C.estimaJuros({ valor: 100000, venc: '2026-12-22' }), null);
 });
+test('assinatura cancelada que cobra de novo é destacada até a pessoa conferir', () => {
+  const g = (x) => ({ k: 'gasto', dono: 'p1', valor: 100, cat: 'x', desc: 'LOJA* MODELO', ...x }), r = { k: 'regra', loja: 'nome:modelo', nomes: ['loja modelo'], para: 'titular', alerta: 'Foi cancelada.', desde: '2027-01-03' };
+  assert.deepEqual(C.aConferir({ itens: { r, a: g({ data: '2026-12-03' }), b: g({ data: '2027-01-03' }), c: g({ data: '2027-02-03', visto: true }), d: g({ data: '2027-02-03', desc: 'OUTRA' }) } }).map((x) => x.id), ['b']);
+});

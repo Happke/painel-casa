@@ -377,6 +377,11 @@ export function regraDeNome(regras, desc, { forma = '', portador } = {}) {
   const t = ` ${String(desc).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()}`, tem = (l) => (l || []).some((n) => (n[0] === '=' ? t === ` ${n.slice(1)}` : t.includes(` ${n}`)));
   return regras.find((r) => Array.isArray(r.nomes) && (!r.forma || String(forma).trim().toLowerCase() === r.forma.toLowerCase()) && (!r.portador || r.portador === portador) && tem(r.nomes) && !tem(r.exceto)) || null;
 }
+/** Compras que uma regra com `alerta` manda conferir (ex.: assinatura cancelada que cobrou de novo a partir de `desde`). */
+export function aConferir(dados) {
+  const regras = vivos(dados, 'regra').filter((r) => r.alerta); if (!regras.length) return [];
+  return Object.entries(dados.itens).filter(([, g]) => g.k === 'gasto' && !g.x && !g.visto).map(([id, g]) => ({ id, g, r: regraDeNome(regras.filter((r) => !r.desde || g.data >= r.desde), g.desc, g) })).filter((x) => x.r);
+}
 /** Regra com `nome`: o lançamento passa a se chamar assim e o nome que veio do banco não é guardado. Só age enquanto o nome antigo está lá. */
 export function comNome(g, regras) {
   const r = regraDeNome(regras.filter((x) => x.nome), g.desc, g); if (!r || g.desc === r.nome) return g;
@@ -476,8 +481,10 @@ export function planejaEntrada(dados, novo, estrito) {
   const meus = Object.entries(dados.itens).filter(([id, g]) => g.k === 'gasto' && !g.x && !(id in novo)).map(([, g]) => g);
   const chegam = Object.entries(novo).filter(([id, r]) => r.k === 'gasto' && !r.x && r.desc && !r.outra && (!dados.itens[id] || dados.itens[id].x)), vistos = cruza(meus, chegam.map(([, r]) => r)), ja = new Map(chegam.map(([id], i) => [id, vistos.get(i)]));
   const limpa = ({ u, ...r }) => JSON.stringify(Object.entries(r).filter(([, v]) => v !== undefined).sort(([a], [b]) => (a < b ? -1 : 1)));
-  for (const [id, r] of Object.entries(novo)) {
-    const a = dados.itens[id];
+  for (const [id, chega] of Object.entries(novo)) {
+    const a = dados.itens[id], r = { ...chega };
+    if (a && !a.x && typeof a.foraCaixa === 'boolean') delete r.foraCaixa; // a pessoa já escolheu se conta
+    if (a && !a.x && ['guardado', 'limite', 'saldo'].includes(a.k) && r.data && a.data > r.data) { delete r.data; delete r.valor; delete r.usado; } // posição mais nova que a do envio
     if (a?.k === 'selado' && !a.x) { p.mantidos.push([id, r]); continue; } // detalhe trancado que esta senha não abre
     if (a?.k === 'regra' && !a.x && a.para === 'feito') continue; // acerto único já respondido
     if (r.x) { if (a && !a.x) { if (r.k === 'gasto' && a.cartao && a.dono !== 'aberto') p.mantidos.push([id, a]); else { p.regs.push({ id, k: a.k, x: true }); p.retirados.push([id, a]); } } else if (!a && !estrito) p.regs.push({ id, k: r.k, x: true }); continue; }
@@ -494,10 +501,35 @@ export function planejaEntrada(dados, novo, estrito) {
   }
   return p;
 }
+const mesmaForma = (a, b) => !!a && !!b && String(a).trim().toLowerCase() === String(b).trim().toLowerCase();
+/** Gastos feitos com esta conta ou cartão depois da data em que o saldo foi informado. */
+const desdeAPosicao = (r, dados) => vivos(dados, 'gasto').filter((g) => !g.parte && mesmaForma(g.forma, r.forma) && g.data > r.data);
 /** Reserva guardada no próprio cartão: o que foi usado no cartão fica preso como garantia. O livre não é receita nem entra no limite. */
 export function posicaoGuardado(r, dados) {
-  const depois = r.forma && r.data ? vivos(dados, 'gasto').filter((g) => g.cartao && !g.parte && g.forma === r.forma && g.data > r.data).reduce((t, g) => t + (g.tot ?? g.valor), 0) : 0;
+  const depois = r.forma && r.data ? desdeAPosicao(r, dados).reduce((t, g) => t + (g.tot ?? g.valor), 0) : 0;
   const usado = (r.usado || 0) + depois; return { guardado: r.valor, usado, depois, livre: Math.max(0, r.valor - usado) };
+}
+/** Dinheiro disponível até a véspera do próximo salário: saldos em conta e reserva, menos o que vence nesse prazo e o que o cartão não cobre.
+ *  Mede dinheiro, não orçamento. O limite de cartão que sobra não é somado, porque é dívida. */
+export function dinheiroAte(dados, quem, hoje) {
+  const saldos = vivos(dados, 'saldo').filter((r) => r.dono === quem); if (!saldos.length) return null;
+  const ciclo = cicloEm(config(dados), quem, hoje), fim = ciclo.fim, base = saldos.reduce((m, r) => (r.data > m ? r.data : m), ''), novoU = Math.max(...saldos.map((r) => r.u || 0)) + 6e4;
+  const guardados = vivos(dados, 'guardado').filter((r) => r.dono === quem), cartoes = vivos(dados, 'limite').filter((r) => r.dono === quem), fontes = [...saldos, ...guardados, ...cartoes];
+  const ids = new Map(Object.entries(dados.itens).map(([id, r]) => [r, id])), pagos = vivos(dados, 'pago');
+  const conta = (d) => {
+    const R = calcular(d, { visao: quem, dataRef: hoje, hoje });
+    const emConta = saldos.map((r) => ({ r, livre: r.valor - desdeAPosicao(r, d).reduce((t, g) => t + (g.tot ?? g.valor), 0) })), reservas = guardados.map((r) => ({ r, livre: posicaoGuardado(r, d).livre }));
+    const cartao = cartoes.map((r) => { const x = posicaoLimite(r, d, hoje, fim); return { r, livre: x.livre, soma: x.soma, falta: Math.max(0, x.soma - x.livre), sobra: Math.max(0, x.livre - x.soma) }; });
+    const outros = R.gastos.filter((g) => g.data > base && !fontes.some((r) => mesmaForma(g.item.forma, r.forma))).reduce((t, g) => t + g.parte, 0);
+    const entradas = R.receitas.filter((o) => o.item.data && o.data > base).reduce((t, o) => t + o.parte, 0);
+    const contas = R.fixas.filter((o) => o.parte > 0 && !cartoes.some((r) => mesmaForma(o.item.forma, r.forma)) && (o.real === null || pagos.some((p) => p.conta === ids.get(o.item) && p.mes === o.chave && (p.u || 0) > novoU)))
+      .map((o) => ({ id: ids.get(o.item), desc: o.item.desc, data: o.data, valor: o.parte, paga: o.real !== null, fora: !!o.item.foraCaixa }));
+    const s = (l, k) => l.reduce((t, x) => t + x[k], 0), total = s(emConta, 'livre') + s(reservas, 'livre') + entradas - outros - s(contas.filter((c) => !c.fora), 'valor') - s(cartao, 'falta');
+    return { emConta, reservas, cartao, outros, entradas, contas, total };
+  };
+  const agora = conta(dados), comecou = hoje > base, semHoje = comecou ? conta({ ...dados, itens: Object.fromEntries(Object.entries(dados.itens).filter(([, g]) => !(g.k === 'gasto' && g.data === hoje))) }) : agora;
+  const de = comecou ? hoje : somaDias(base, 1), dias = Math.max(1, Math.round((Date.parse(fim) - Date.parse(de)) / 864e5) + 1);
+  return { ...agora, base, de, fim, dias, comecou, meta: Math.floor(Math.max(0, semHoje.total) / dias), gastoHoje: semHoje.total - agora.total };
 }
 /** Estimativa do que um atraso no cartão custa até uma data: juros simples por dia (taxaMes em centésimos de %) e IOF de crédito (0,38% + 0,0082% ao dia). */
 export function estimaJuros(a) {
@@ -507,10 +539,10 @@ export function estimaJuros(a) {
 }
 /** Limite livre de um cartão numa data, menos as compras lançadas depois dela, e as cobranças automáticas até o fechamento.
  *  previstas: [{ dia, desc, valor }]. Limite de cartão não é dinheiro: nada daqui entra no limite diário nem na previsão. */
-export function posicaoLimite(r, dados, hoje) {
-  const compras = vivos(dados, 'gasto').filter((g) => g.cartao && !g.parte && g.forma === r.forma && g.data > r.data), usadas = new Set(), previstas = [];
+export function posicaoLimite(r, dados, hoje, ate = r.fecha) {
+  const compras = desdeAPosicao(r, dados), usadas = new Set(), previstas = [];
   const depois = compras.reduce((t, g) => t + (g.tot ?? g.valor), 0), livre = r.valor - depois;
-  for (let d = somaDias(r.data, 1), n = 0; d <= r.fecha && n < 62; d = somaDias(d, 1), n++) {
+  for (let d = somaDias(r.data, 1), n = 0; d <= ate && n < 62; d = somaDias(d, 1), n++) {
     const dia = +d.slice(8), fimMes = +somaDias(d, 1).slice(8) === 1;
     for (const p of r.previstas || []) {
       if (!(p.dia === dia || (fimMes && p.dia > dia))) continue;
@@ -524,6 +556,6 @@ export function posicaoLimite(r, dados, hoje) {
 function confereRegistro(r) {
   const texto = (v) => typeof v === 'string' && v.trim() !== '', valor = Number.isSafeInteger(r.valor), dono = ['p1', 'p2', 'casal', 'aberto'].includes(r.dono), dia = (v) => typeof v === 'string' && dataValida(v);
   const ok = { gasto: () => valor && dono && texto(r.desc) && texto(r.cat) && dia(r.data), receita: () => valor && dono && texto(r.desc), desconto: () => valor && dono && texto(r.desc), fixa: () => valor && dono && texto(r.desc),
-    media: () => valor && dono && texto(r.cat), dia: () => dono, pago: () => valor && texto(r.conta) && texto(r.mes), atrasado: () => valor && texto(r.desc) && (!r.venc || dia(r.venc)), divida: () => valor && texto(r.desc), limite: () => valor && texto(r.desc) && texto(r.forma) && dono && dia(r.data) && dia(r.fecha) && (r.previstas === undefined || (Array.isArray(r.previstas) && r.previstas.every((p) => texto(p.desc) && Number.isSafeInteger(p.valor) && p.dia >= 1 && p.dia <= 31))), guardado: () => valor && texto(r.desc) && dono && dia(r.data) && (r.usado === undefined || Number.isSafeInteger(r.usado)), regra: () => texto(r.loja) && texto(r.para), config: () => true }[r.k];
+    media: () => valor && dono && texto(r.cat), dia: () => dono, pago: () => valor && texto(r.conta) && texto(r.mes), atrasado: () => valor && texto(r.desc) && (!r.venc || dia(r.venc)), divida: () => valor && texto(r.desc), limite: () => valor && texto(r.desc) && texto(r.forma) && dono && dia(r.data) && dia(r.fecha) && (r.previstas === undefined || (Array.isArray(r.previstas) && r.previstas.every((p) => texto(p.desc) && Number.isSafeInteger(p.valor) && p.dia >= 1 && p.dia <= 31))), saldo: () => valor && texto(r.desc) && dono && dia(r.data), guardado: () => valor && texto(r.desc) && dono && dia(r.data) && (r.usado === undefined || Number.isSafeInteger(r.usado)), regra: () => texto(r.loja) && texto(r.para), config: () => true }[r.k];
   if (!ok?.()) throw new Error('formato');
 }
