@@ -333,7 +333,8 @@ test('dia coberto pelos extratos, sem gasto, conta como zero; o que falta algum 
   const it = { r: { k: 'receita', dono: 'p1', desc: 's', valor: 310000, dia: 21 }, a: g('2026-12-21'), b: g('2026-12-24') };
   const ab = (coberto, extra = {}, v = 'p1') => C.calcular(base({ ...it, ...extra }, { coberto }), { visao: v, dataRef: '2026-12-26', hoje: '2026-12-26' }).calendario.filter((d) => d.atrasadoLancar).map((d) => d.data);
   assert.deepEqual(ab(undefined), ['2026-12-22', '2026-12-23', '2026-12-25']);
-  assert.deepEqual(ab({ p1: { A: '2026-12-26', B: '2026-12-23' } }), ['2026-12-25']); assert.deepEqual(ab({ p1: { A: '2026-12-26' } }), []); assert.deepEqual(ab({ p1: { A: '2026-12-26' } }, {}, 'nos'), []);
+  assert.deepEqual(ab({ p1: { A: '2026-12-26', B: '2026-12-22' } }), ['2026-12-25']); // 22 e 23 têm lançamento antes e depois; 25 não tem depois
+  assert.deepEqual(ab({ p1: { A: '2026-12-22' } }, { h: g('2026-12-26') }), []); assert.deepEqual(ab({ p1: { A: '2026-12-26' } }), []); assert.deepEqual(ab({ p1: { A: '2026-12-26' } }, {}, 'nos'), []);
   assert.equal(ab({ p1: { A: '2026-12-26' } }, {}, 'p2').length, 21); // ciclo de p2 começa no dia 5; a cobertura de um não vale para o outro
   const cal = (e) => C.calcular(base({ ...it, ...e }, { coberto: { p1: { A: '2026-12-25' } } }), { visao: 'p1', dataRef: '2026-12-26', hoje: '2026-12-26' }).calendario;
   assert.deepEqual([cal({})[2].concretizado, cal({})[2].gasto, cal({ c: g('2026-12-23') })[2].gasto, cal({})[5].concretizado], [true, 0, 1000, false]);

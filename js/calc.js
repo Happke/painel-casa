@@ -172,7 +172,8 @@ export function avancaCobertura(cfg, quem, forma, data) {
   return f && data > atual[f] ? { ...cfg.coberto, [quem]: { ...atual, [f]: data } } : null;
 }
 /** Um dia está concretizado quando cada pessoa da visão o fechou ou, já passado, lançou gasto nele.
- *  Dia passado que os extratos já cobrem, sem gasto neles, conta como zero sem ninguém precisar dizer.
+ *  Para quem já manda os extratos (`coberto`), dia passado vazio conta como zero sozinho quando há lançamento antes e depois dele, ou quando os extratos já o cobrem.
+ *  Quem ainda não manda fica de fora: ali, dia vazio costuma ser falta de documento, não falta de gasto.
  *  Hoje segue em aberto até ser fechado, porque ainda pode haver gasto. */
 function diasConcretizados(dados, visao, hoje) {
   const pessoas = visao === 'nos' ? pessoasAtivas(dados) : [visao], cfg = config(dados);
@@ -183,7 +184,11 @@ function diasConcretizados(dados, visao, hoje) {
     if (visao !== 'nos' && dono === 'casal' && i.valor && parteDe(i.valor, i, visao, cfg, i) === 0) continue; // coube inteira ao outro e nem aparece nesta visão
     for (const p of pessoas) if (dono === p || dono === 'casal' || (visao === 'nos' && !pessoas.includes(dono))) por[p].add(i.data);
   }
-  const desde = cfg.historico || cfg.inicio || '', ate = Object.fromEntries(pessoas.map((p) => [p, cobertoAte(cfg, p)]));
+  const desde = cfg.historico || cfg.inicio || '', ate = {};
+  for (const p of pessoas) {
+    const c = cobertoAte(cfg, p); if (!c) continue;
+    ate[p] = vivos(dados, 'gasto').reduce((m, g) => (g.data <= hoje && g.data > m && (donoNaConta(g) === p || g.portador === p || (donoNaConta(g) === 'casal' && g.quem === p)) ? g.data : m), c);
+  }
   return (d) => pessoas.every((p) => por[p].has(d) || (ate[p] && d < hoje && d >= desde && d <= ate[p]));
 }
 
