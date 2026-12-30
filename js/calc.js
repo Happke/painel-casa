@@ -407,12 +407,16 @@ export function lerLista(texto, { dono, ciclo, hoje, catPadrao = 'Outros', forma
 }
 /** Nome da loja reduzido às primeiras letras, para juntar "IFD*LOJA X LA" e "IFD*LOJA X LANCH". */
 export const chaveLoja = (desc) => { const t = String(desc).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase(), l = t.replace(/[^a-z]/g, '').slice(0, 18); return l || t.trim(); };
-/** Fatias da pizza das médias: tamanho pelo peso na média, uso sem as compras pontuais. `ordem` fixa a cor de cada categoria; as demais se juntam na última. */
-export function fatias(categorias, ordem) {
-  const l = ordem.map((cat, i) => ({ cat, cor: i + 1, media: 0, usado: 0 })), resto = { cat: 'Demais', cor: 0, media: 0, usado: 0 };
-  for (const c of categorias) { const f = l.find((x) => x.cat === c.cat) || resto; f.media += c.media; f.usado += c.real - c.pontual; }
-  const total = [...l, resto], media = total.reduce((a, f) => a + Math.max(0, f.media), 0), usado = total.reduce((a, f) => a + f.usado, 0);
-  return { media, usado, pct: media > 0 ? Math.round((usado / media) * 100) : null, fatias: total.filter((f) => f.media > 0).map((f) => ({ ...f, peso: f.media / media, pct: Math.round((f.usado / f.media) * 100) })) };
+/** Quadro das variáveis: realizado x média (sem os pontuais), gasto total x o que cabe no ciclo, e a situação de cada categoria com os gastos que a formam. */
+export function quadroVariaveis(R) {
+  const compara = (feito, total) => ({ feito, total, resta: Math.max(0, total - feito), passou: Math.max(0, feito - total), pct: total > 0 ? Math.round((feito / total) * 100) : null, fracao: total > 0 ? Math.min(1, Math.max(0, feito / total)) : feito > 0 || total < 0 ? 1 : 0 });
+  const cats = R.categorias.filter((c) => c.media || c.real || c.pontual).map((c) => {
+    const x = compara(c.real - c.pontual, c.media);
+    const estado = c.media > 0 ? (x.passou ? 'passou' : x.pct >= 90 ? 'perto' : 'dentro') : x.feito ? 'semmedia' : 'pontual', gastos = R.gastos.filter((g) => g.item.cat === c.cat).sort((a, b) => (a.data < b.data ? 1 : -1));
+    return { cat: c.cat, ...x, pontual: c.pontual, estado: estado === 'pontual' && gastos.length && gastos.every((g) => g.item.regular) ? 'regular' : estado, gastos };
+  });
+  const pontual = R.categorias.reduce((a, c) => a + c.pontual, 0);
+  return { estimado: compara(R.totais.real - pontual, R.totais.media), orcamento: compara(R.totais.real, R.totais.disponivelF), pontual, cats };
 }
 /** Regra por nome de loja: `nomes` são começos de palavra ("=xx" pede o nome inteiro) e `exceto`, os que não entram. `forma` limita a regra a um cartão e `portador`, ao titular dele. Ela só sugere: a compra continua a classificar. */
 export function regraDeNome(regras, desc, { forma = '', portador } = {}) {
