@@ -110,3 +110,17 @@ test('envio repetido não volta atrás no saldo mais novo nem na escolha de cont
   assert.equal(C.planejaEntrada(D({ valor: 70, data: '2027-01-02' }), { s, f }, true).regs.length, 0);
   assert.equal(C.planejaEntrada(D({ valor: 70 }), { s, f }, true).regs[0].valor, 100);
 });
+test('dívida corrigida por índice: posição, pagamento no meio e índice mais novo; fica só com o dono', async () => {
+  const d = { k: 'divida', dono: 'p1', desc: 'Credor Zeta', valor: 100000, posicao: '2026-06-10', indices: [{ mes: '2026-08', valor: 22000 }, { mes: '2026-06', valor: 20000 }, { mes: '2026-05', valor: 1 }, { mes: '2027-01', valor: 99999 }], u: 1 };
+  const x = C.corrigeDivida(d, '2026-12-30');
+  assert.deepEqual([x.saldo, x.correcao, x.mes, x.atrasada], [110000, 10000, '2026-08', true]);
+  const y = C.corrigeDivida({ ...d, pagos: [{ data: '2026-07-05', valor: 40000 }, { data: '2026-06-01', valor: 5 }] }, '2026-08-20');
+  assert.deepEqual([y.saldo, y.pago, y.correcao, y.atrasada], [66000, 40000, 6000, false]);
+  assert.equal(C.corrigeDivida({ ...d, indices: [] }, '2026-12-30').saldo, 100000);
+  assert.equal(C.corrigeDivida({ k: 'divida', valor: 1 }, '2026-12-30'), null);
+  const mais = { ...d, valor: 90000, posicao: '2026-12-01', indices: [{ mes: '2026-12', valor: 23000 }], pagos: [{ data: '2026-12-05', valor: 7 }] }, { u, ...envio } = d;
+  const r = C.planejaEntrada({ itens: { d: mais } }, { d: envio }, true).regs[0];
+  assert.deepEqual([r.valor, r.posicao, r.pagos.length, r.indices.length], [90000, '2026-12-01', 1, 5]);
+  assert.throws(() => C.planejaEntrada({ itens: {} }, { d: { ...envio, indices: [{ mes: 'x', valor: 2 }] } }, true));
+  const fora = await R.selar(R.prepara({ versao: 1, itens: { d } }, 'p1'), 'p1', K.novaChave(), new Map()); assert.ok(!/Credor Zeta|100000/.test(JSON.stringify(fora)));
+});

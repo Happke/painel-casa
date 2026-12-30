@@ -484,6 +484,10 @@ export function planejaEntrada(dados, novo, estrito) {
   for (const [id, chega] of Object.entries(novo)) {
     const a = dados.itens[id], r = { ...chega };
     if (a && !a.x && typeof a.foraCaixa === 'boolean') delete r.foraCaixa; // a pessoa já escolheu se conta
+    if (a && !a.x && a.k === 'divida' && a.posicao && r.posicao) {
+      if (a.posicao > r.posicao) { delete r.posicao; delete r.valor; delete r.titulos; }
+      if (r.indices) { const meses = new Map([...r.indices, ...(a.indices || [])].map((i) => [i.mes, i])); r.indices = [...meses.values()].sort((x, y) => (x.mes < y.mes ? -1 : 1)); }
+    }
     if (a && !a.x && ['guardado', 'limite', 'saldo'].includes(a.k) && r.data && a.data > r.data) { delete r.data; delete r.valor; delete r.usado; } // posição mais nova que a do envio
     if (a?.k === 'selado' && !a.x) { p.mantidos.push([id, r]); continue; } // detalhe trancado que esta senha não abre
     if (a?.k === 'regra' && !a.x && a.para === 'feito') continue; // acerto único já respondido
@@ -537,6 +541,18 @@ export function estimaJuros(a) {
   const dias = Math.round((Date.parse(a.jurosAte) - Date.parse(a.venc)) / 864e5), porDia = a.valor * a.taxaMes / 1e4 / 30;
   return { dias, porDia: Math.round(porDia), juros: Math.round(porDia * dias), iof: Math.round(a.valor * (0.0038 + 0.000082 * dias)) };
 }
+/** Dívida corrigida por um índice mensal (ex.: CUB), a partir da posição informada pelo credor. Estimativa: só a correção, sem juros nem multa.
+ *  valor: saldo na data `posicao`; indices: [{ mes: 'aaaa-mm', valor }]; pagos: [{ data, valor }], corrigidos desde o mês em que foram feitos. */
+export function corrigeDivida(d, hoje) {
+  if (!d.posicao) return null;
+  const mesPos = d.posicao.slice(0, 7), serie = (d.indices || []).filter((i) => i.mes >= mesPos && i.mes <= hoje.slice(0, 7)).sort((a, b) => (a.mes < b.mes ? -1 : 1));
+  const pagos = (d.pagos || []).filter((p) => p.data > d.posicao && p.data <= hoje).sort((a, b) => (a.data < b.data ? -1 : 1)), pago = pagos.reduce((t, p) => t + p.valor, 0);
+  if (serie[0]?.mes !== mesPos) return { saldo: Math.max(0, d.valor - pago), correcao: 0, pago, pagos, mes: null, fator: 1 };
+  const em = (mes) => serie.filter((i) => i.mes <= mes).at(-1).valor; let saldo = d.valor, base = serie[0].valor;
+  for (const p of pagos) { const n = em(p.data.slice(0, 7)); saldo = Math.max(0, saldo * n / base - p.valor); base = n; }
+  const fim = serie.at(-1); saldo = Math.round(saldo * fim.valor / base);
+  return { saldo, correcao: saldo ? saldo - d.valor + pago : 0, pago, pagos, mes: fim.mes, fator: fim.valor / serie[0].valor, atrasada: fim.mes < hoje.slice(0, 7) };
+}
 /** Limite livre de um cartão numa data, menos as compras lançadas depois dela, e as cobranças automáticas até o fechamento.
  *  previstas: [{ dia, desc, valor }]. Limite de cartão não é dinheiro: nada daqui entra no limite diário nem na previsão. */
 export function posicaoLimite(r, dados, hoje, ate = r.fecha) {
@@ -556,6 +572,6 @@ export function posicaoLimite(r, dados, hoje, ate = r.fecha) {
 function confereRegistro(r) {
   const texto = (v) => typeof v === 'string' && v.trim() !== '', valor = Number.isSafeInteger(r.valor), dono = ['p1', 'p2', 'casal', 'aberto'].includes(r.dono), dia = (v) => typeof v === 'string' && dataValida(v);
   const ok = { gasto: () => valor && dono && texto(r.desc) && texto(r.cat) && dia(r.data), receita: () => valor && dono && texto(r.desc), desconto: () => valor && dono && texto(r.desc), fixa: () => valor && dono && texto(r.desc),
-    media: () => valor && dono && texto(r.cat), dia: () => dono, pago: () => valor && texto(r.conta) && texto(r.mes), atrasado: () => valor && texto(r.desc) && (!r.venc || dia(r.venc)), divida: () => valor && texto(r.desc), limite: () => valor && texto(r.desc) && texto(r.forma) && dono && dia(r.data) && dia(r.fecha) && (r.previstas === undefined || (Array.isArray(r.previstas) && r.previstas.every((p) => texto(p.desc) && Number.isSafeInteger(p.valor) && p.dia >= 1 && p.dia <= 31))), saldo: () => valor && texto(r.desc) && dono && dia(r.data), guardado: () => valor && texto(r.desc) && dono && dia(r.data) && (r.usado === undefined || Number.isSafeInteger(r.usado)), regra: () => texto(r.loja) && texto(r.para), config: () => true }[r.k];
+    media: () => valor && dono && texto(r.cat), dia: () => dono, pago: () => valor && texto(r.conta) && texto(r.mes), atrasado: () => valor && texto(r.desc) && (!r.venc || dia(r.venc)), divida: () => valor && texto(r.desc) && (!r.posicao || dia(r.posicao)) && [['indices', 'mes'], ['pagos', 'data'], ['titulos', 'venc']].every(([l, c]) => r[l] === undefined || (Array.isArray(r[l]) && r[l].every((i) => Number.isSafeInteger(i.valor) && i.valor > 0 && dia(c === 'mes' ? `${i.mes}-01` : i[c])))), limite: () => valor && texto(r.desc) && texto(r.forma) && dono && dia(r.data) && dia(r.fecha) && (r.previstas === undefined || (Array.isArray(r.previstas) && r.previstas.every((p) => texto(p.desc) && Number.isSafeInteger(p.valor) && p.dia >= 1 && p.dia <= 31))), saldo: () => valor && texto(r.desc) && dono && dia(r.data), guardado: () => valor && texto(r.desc) && dono && dia(r.data) && (r.usado === undefined || Number.isSafeInteger(r.usado)), regra: () => texto(r.loja) && texto(r.para), config: () => true }[r.k];
   if (!ok?.()) throw new Error('formato');
 }
