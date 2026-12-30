@@ -281,3 +281,9 @@ test('previsão dada pela pessoa não vira média, e compra confirmada como outr
   assert.equal(C.planejaEntrada({ itens }, { z: g({ desc: 'PIX FULANA SA' }) }, true).novos.length, 0);
   assert.equal(C.planejaEntrada({ itens }, { z: g({ desc: 'PIX FULANA SA', outra: true }) }, true).novos.length, 1);
 });
+test('acerto pedido pela pessoa vale uma vez em compra já classificada', () => {
+  const g = { k: 'gasto', dono: 'p2', valor: 60000, data: '2026-11-05', desc: 'LOJA MODELO', cat: 'Outros', cartao: true }, novo = { a: { k: 'gasto', valor: 20000, tot: 60000, acerto: true } };
+  const p = C.planejaEntrada({ itens: { a: g } }, novo, true); assert.equal(p.regs[0].valor, 20000); assert.equal(p.regs[0].dono, 'p2');
+  assert.equal(C.planejaEntrada({ itens: { a: p.regs[0] } }, novo, true).regs.length, 0);
+  assert.equal(C.planejaEntrada({ itens: { a: { ...g, x: true } } }, novo, true).regs.length, 0);
+});
