@@ -256,3 +256,8 @@ test('regra que define de quem é: vale para as já lançadas e respeita local e
   const itens = { a: g(), b: g({ dono: 'p1', man: true, quem: 'p2' }), c: g({ dono: 'casal', local: 'l2' }), d: g({ dono: 'p2', parte: 'z' }), e: g({ desc: 'FILMES' }) };
   assert.deepEqual(C.corrigidas(itens, [r]).map((x) => [x.id, x.novo.dono, x.novo.local, x.novo.quem, x.novo.cat]), [['a', 'casal', null, 'p1', undefined], ['b', 'casal', null, 'p2', undefined]]);
 });
+test('despesa do casal que coube inteira a um não dá por lançado o dia do outro', () => {
+  const itens = { config: { k: 'config', inicios: { p1: 1, p2: 1, nos: 1 }, divisaoP1: 100 }, g: { k: 'gasto', dono: 'casal', valor: 690, data: '2026-12-09', desc: 'x', cat: 'y' } };
+  const feito = (v) => C.calcular({ itens }, { visao: v, dataRef: '2026-12-20', hoje: '2026-12-20' }).calendario.find((d) => d.data === '2026-12-09').concretizado;
+  assert.deepEqual([feito('p1'), feito('p2')], [true, false]);
+});

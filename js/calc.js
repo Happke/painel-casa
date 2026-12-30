@@ -145,11 +145,12 @@ export function pessoasAtivas(dados) {
 /** Um dia está concretizado quando cada pessoa da visão o fechou ou, já passado, lançou gasto nele.
  *  Hoje segue em aberto até ser fechado, porque ainda pode haver gasto. */
 function diasConcretizados(dados, visao, hoje) {
-  const pessoas = visao === 'nos' ? pessoasAtivas(dados) : [visao];
+  const pessoas = visao === 'nos' ? pessoasAtivas(dados) : [visao], cfg = config(dados);
   const por = Object.fromEntries(pessoas.map((p) => [p, new Set()]));
   for (const i of Object.values(dados.itens)) {
     if (i.x || !(i.k === 'dia' || (i.k === 'gasto' && i.data < hoje))) continue;
     const dono = donoNaConta(i);
+    if (visao !== 'nos' && dono === 'casal' && i.valor && parteDe(i.valor, i, visao, cfg, i) === 0) continue; // coube inteira ao outro e nem aparece nesta visão
     for (const p of pessoas) if (dono === p || dono === 'casal' || (visao === 'nos' && !pessoas.includes(dono))) por[p].add(i.data);
   }
   return (d) => pessoas.every((p) => por[p].has(d));
