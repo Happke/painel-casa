@@ -65,3 +65,10 @@ dialog{border:1px solid var(--linha);border-radius:12px;background:var(--folha);
 #aviso{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(82px + env(safe-area-inset-bottom));background:var(--tinta);color:var(--papel);padding:10px 16px;border-radius:8px;max-width:calc(100vw - 32px);width:max-content;z-index:9}#aviso:empty{display:none}
 ol.passos{padding-left:22px;margin:0 0 12px}ol.passos li{margin-bottom:8px}
 @media(prefers-reduced-motion:no-preference){button{transition:background-color .12s}}
+/* despesas do casal */
+.espaco{margin:0 0 14px}.local{padding-bottom:12px;margin-bottom:12px;border-bottom:1px solid var(--linha)}.local .grupo{padding-top:0}
+.parte{margin:6px 0 8px;font-size:.92rem}.parte .cab{display:flex;flex-wrap:wrap;justify-content:space-between;gap:0 10px}.duas{display:flex;gap:2px;height:12px;margin-top:4px}.duas .d1{background:var(--marca);border-radius:4px 0 0 4px}.duas .d2{background:var(--leve);border-radius:0 4px 4px 0}
+.casal{border-left:3px solid var(--linha);padding-left:12px;margin-bottom:14px}.casal details{margin-bottom:4px}summary{cursor:pointer;min-height:40px;padding:8px 0}
+.rola{overflow-x:auto;margin-bottom:12px}table{border-collapse:collapse;width:100%;font-size:.9rem}th,td{text-align:left;padding:9px 12px 9px 0;border-bottom:1px solid var(--linha);vertical-align:top}th{color:var(--leve);font-weight:600}
+@media print{nav.baixo,.so-tela,.estado,#aviso,.ciclo button{display:none!important}body{padding:0;background:#fff}.folha{border:0;padding:0}.rola{overflow:visible}}
+td small{display:block;color:var(--leve)}
