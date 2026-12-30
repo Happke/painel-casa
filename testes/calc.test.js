@@ -261,3 +261,9 @@ test('despesa do casal que coube inteira a um não dá por lançado o dia do out
   const feito = (v) => C.calcular({ itens }, { visao: v, dataRef: '2026-12-20', hoje: '2026-12-20' }).calendario.find((d) => d.data === '2026-12-09').concretizado;
   assert.deepEqual([feito('p1'), feito('p2')], [true, false]);
 });
+test('regra limitada a um cartão: o mesmo nome em outro cartão fica como está', () => {
+  const r = { k: 'regra', nomes: ['loja de apps'], forma: 'Banco A', para: 'p2', define: true }, g = (forma, x) => ({ k: 'gasto', cartao: true, portador: 'p1', quem: 'p1', valor: 990, data: '2026-12-01', desc: 'LOJA DE APPS', cat: 'Outros', dono: 'aberto', forma, ...x });
+  const itens = { a: g('Banco A'), b: g('Banco B'), c: g('Conta Banco A'), d: g('Banco A', { dono: 'p1', man: true }), e: g(undefined) };
+  assert.deepEqual(C.corrigidas(itens, [r]).map((x) => [x.id, x.novo.dono, x.novo.quem]), [['a', 'p2', 'p1'], ['d', 'p2', 'p1']]);
+  assert.equal(C.sugestaoDe({ ...itens.b, sug: 'p1' }, [r]), 'p1');
+});
