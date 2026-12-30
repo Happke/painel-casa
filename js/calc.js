@@ -371,14 +371,14 @@ export function fatias(categorias, ordem) {
   const total = [...l, resto], media = total.reduce((a, f) => a + Math.max(0, f.media), 0), usado = total.reduce((a, f) => a + f.usado, 0);
   return { media, usado, pct: media > 0 ? Math.round((usado / media) * 100) : null, fatias: total.filter((f) => f.media > 0).map((f) => ({ ...f, peso: f.media / media, pct: Math.round((f.usado / f.media) * 100) })) };
 }
-/** Regra por nome de loja: `nomes` são começos de palavra ("=xx" pede o nome inteiro) e `exceto`, os que não entram. Ela só sugere: a compra continua a classificar. */
-export function regraDeNome(regras, desc) {
+/** Regra por nome de loja: `nomes` são começos de palavra ("=xx" pede o nome inteiro) e `exceto`, os que não entram. `forma` limita a regra a um cartão. Ela só sugere: a compra continua a classificar. */
+export function regraDeNome(regras, desc, forma = '') {
   const t = ` ${String(desc).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()}`, tem = (l) => (l || []).some((n) => (n[0] === '=' ? t === ` ${n.slice(1)}` : t.includes(` ${n}`)));
-  return regras.find((r) => Array.isArray(r.nomes) && tem(r.nomes) && !tem(r.exceto)) || null;
+  return regras.find((r) => Array.isArray(r.nomes) && (!r.forma || String(forma).trim().toLowerCase() === r.forma.toLowerCase()) && tem(r.nomes) && !tem(r.exceto)) || null;
 }
 /** Regra com `nome`: o lançamento passa a se chamar assim e o nome que veio do banco não é guardado. Só age enquanto o nome antigo está lá. */
 export function comNome(g, regras) {
-  const r = regraDeNome(regras.filter((x) => x.nome), g.desc); if (!r || g.desc === r.nome) return g;
+  const r = regraDeNome(regras.filter((x) => x.nome), g.desc, g.forma); if (!r || g.desc === r.nome) return g;
   const para = g.dono === 'aberto' ? sugestaoDe(g, [r]) : '', [dono, local] = para.split('|');
   return { ...g, desc: r.nome, cat: r.cat || g.cat, pontual: r.pontual || g.pontual, ...(para ? { dono, local: dono === 'casal' ? local || null : undefined, man: true, sug: undefined } : {}) };
 }
@@ -407,14 +407,14 @@ export function pontuaisDe(dados) {
 export function corrigidas(itens, regras) {
   const l = regras.filter((r) => (r.corrige && r.cat) || r.define); if (!l.length) return [];
   return Object.entries(itens).filter(([, g]) => g.k === 'gasto' && !g.x).map(([id, g]) => {
-    const r = regraDeNome(l, g.desc), novo = {}, [dono, local] = (r?.define ? sugestaoDe(g, [r]) : '').split('|');
+    const r = regraDeNome(l, g.desc, g.forma), novo = {}, [dono, local] = (r?.define ? sugestaoDe(g, [r]) : '').split('|');
     if (r?.corrige && r.cat && r.cat !== g.cat) novo.cat = r.cat;
     if (dono && dono !== g.dono && !g.parte && g.tot === undefined) Object.assign(novo, { dono, local: dono === 'casal' ? local || null : undefined, suporta: undefined, man: true, quem: g.quem || g.portador || null });
     return { id, g, novo };
   }).filter((x) => Object.keys(x.novo).length);
 }
 /** Para quem sugerir. "titular" é a pessoa do cartão ou da conta. */
-export function sugestaoDe(g, regras) { const r = regraDeNome(regras, g.desc); return r ? (r.para === 'titular' ? g.portador || g.por || '' : r.para) : g.sug || ''; }
+export function sugestaoDe(g, regras) { const r = regraDeNome(regras, g.desc, g.forma); return r ? (r.para === 'titular' ? g.portador || g.por || '' : r.para) : g.sug || ''; }
 /** Recomeço único da classificação: compras de cartão ou conta classificadas até `ate` voltam a "a classificar", com as sugestões; as de `firmes` ficam como a pessoa explicou.
  *  A mudança sai datada de `ate + 1`, para nunca vencer uma escolha posterior feita em outro aparelho. Também esquece as escolhas de loja aprendidas até ali. */
 export function recomeco(dados, { ate, firmes = {} }) {
@@ -423,7 +423,7 @@ export function recomeco(dados, { ate, firmes = {} }) {
     if (g.x || !(g.u <= ate)) continue;
     if (g.k === 'regra' && !g.nomes && g.para !== 'feito') { regras.push({ id, antes: g }); continue; }
     if (g.k !== 'gasto' || !g.cartao || g.parte || g.tot !== undefined) continue;
-    const f = firmes[id], r = regraDeNome(nomes, g.desc), [dono, local] = (f?.para || 'aberto').split('|'), cat = f?.cat || (r?.fixaCat && !r.corrige && r.cat) || g.cat;
+    const f = firmes[id], r = regraDeNome(nomes, g.desc, g.forma), [dono, local] = (f?.para || 'aberto').split('|'), cat = f?.cat || (r?.fixaCat && !r.corrige && r.cat) || g.cat;
     if (dono === g.dono && (dono !== 'casal' || (local || null) === (g.local || null)) && cat === g.cat) continue;
     compras.push({ id, antes: g, depois: { ...g, dono, local: dono === 'casal' ? local || null : undefined, suporta: undefined, cat, man: f ? true : undefined, quem: g.portador || g.quem || null, vp1: undefined, u: ate + 1 } });
   }
