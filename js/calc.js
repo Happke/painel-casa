@@ -305,9 +305,9 @@ export function calcular(dados, { visao, dataRef, filtro = 'tudo', hoje }) {
 
   const previstoRestante = Math.round(calendario.filter((d) => !d.concretizado).reduce((t, d) => t + Math.max(mediaDia - d.gasto, 0), 0));
   const cats = new Map();
-  const pegaCat = (c) => { if (!cats.has(c)) cats.set(c, { cat: c, media: 0, real: 0 }); return cats.get(c); };
+  const pegaCat = (c) => { if (!cats.has(c)) cats.set(c, { cat: c, media: 0, real: 0, pontual: 0 }); return cats.get(c); };
   for (const m of medsF) pegaCat(m.cat).media += m.media;
-  for (const g of gastosF) pegaCat(g.item.cat).real += g.parte;
+  for (const g of gastosF) { const c = pegaCat(g.item.cat); c.real += g.parte; if (g.item.pontual) c.pontual += g.parte; }
 
   return {
     cfg, ciclo, receitas, descontos, fixas, gastos: gastosF, calendario,
@@ -348,6 +348,13 @@ export function lerLista(texto, { dono, ciclo, hoje, catPadrao = 'Outros', forma
 }
 /** Nome da loja reduzido às primeiras letras, para juntar "IFD*LOJA X LA" e "IFD*LOJA X LANCH". */
 export const chaveLoja = (desc) => { const t = String(desc).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase(), l = t.replace(/[^a-z]/g, '').slice(0, 18); return l || t.trim(); };
+/** Fatias da pizza das médias: tamanho pelo peso na média, uso sem as compras pontuais. `ordem` fixa a cor de cada categoria; as demais se juntam na última. */
+export function fatias(categorias, ordem) {
+  const l = ordem.map((cat, i) => ({ cat, cor: i + 1, media: 0, usado: 0 })), resto = { cat: 'Demais', cor: 0, media: 0, usado: 0 };
+  for (const c of categorias) { const f = l.find((x) => x.cat === c.cat) || resto; f.media += c.media; f.usado += c.real - c.pontual; }
+  const total = [...l, resto], media = total.reduce((a, f) => a + Math.max(0, f.media), 0), usado = total.reduce((a, f) => a + f.usado, 0);
+  return { media, usado, pct: media > 0 ? Math.round((usado / media) * 100) : null, fatias: total.filter((f) => f.media > 0).map((f) => ({ ...f, peso: f.media / media, pct: Math.round((f.usado / f.media) * 100) })) };
+}
 /** Regra por nome de loja: `nomes` são começos de palavra ("=xx" pede o nome inteiro) e `exceto`, os que não entram. Ela só sugere: a compra continua a classificar. */
 export function regraDeNome(regras, desc) {
   const t = ` ${String(desc).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()}`, tem = (l) => (l || []).some((n) => (n[0] === '=' ? t === ` ${n.slice(1)}` : t.includes(` ${n}`)));

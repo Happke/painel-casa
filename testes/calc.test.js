@@ -213,3 +213,8 @@ test('recomeço da classificação: só até a data, guarda o que foi explicado 
   for (const x of r.compras) itens[x.id] = x.depois; assert.equal(C.recomeco({ itens }, m).compras.length, 0);
   assert.equal(C.planejaEntrada({ itens: { z: { k: 'regra', u: 5, loja: 'x', para: 'feito' } } }, { z: { k: 'regra', loja: 'x', para: 'pendente' } }, true).regs.length, 0);
 });
+test('pizza das médias: cor fixa por categoria, pontual fora, excesso e menores à vista', () => {
+  const r = C.fatias([{ cat: 'A', media: 600, real: 300, pontual: 0 }, { cat: 'B', media: 200, real: 760, pontual: 500 }, { cat: 'X', media: 150, real: 0, pontual: 0 }, { cat: 'Y', media: 50, real: 40, pontual: 0 }, { cat: 'Z', media: 0, real: 60, pontual: 0 }], ['B', 'Vazia', 'A']);
+  assert.deepEqual(r.fatias.map((f) => [f.cat, f.cor, f.pct]), [['B', 1, 130], ['A', 3, 50], ['Demais', 0, 50]]); assert.deepEqual([r.media, r.usado, r.pct], [1000, 660, 66]);
+  assert.equal(C.fatias([], ['A']).pct, null);
+});
