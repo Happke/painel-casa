@@ -481,7 +481,8 @@ export function planejaEntrada(dados, novo, estrito) {
     if (a?.k === 'selado' && !a.x) { p.mantidos.push([id, r]); continue; } // detalhe trancado que esta senha não abre
     if (a?.k === 'regra' && !a.x && a.para === 'feito') continue; // acerto único já respondido
     if (r.x) { if (a && !a.x) { if (r.k === 'gasto' && a.cartao && a.dono !== 'aberto') p.mantidos.push([id, a]); else { p.regs.push({ id, k: a.k, x: true }); p.retirados.push([id, a]); } } else if (!a && !estrito) p.regs.push({ id, k: r.k, x: true }); continue; }
-    if (a && ((estrito && a.x) || (r.k === 'gasto' && (r.cartao || a.cartao) && (a.x || a.tot !== undefined || a.dono !== 'aberto')))) { p.mantidos.push([id, a.x ? r : a]); continue; }
+    const acerta = r.acerto && a && !a.x && !a.acerto && a.tot === undefined; // correção pedida pela pessoa: vale uma vez, mesmo em compra já classificada
+    if (a && !acerta && ((estrito && a.x) || (r.k === 'gasto' && (r.cartao || a.cartao) && (a.x || a.tot !== undefined || a.dono !== 'aberto')))) { p.mantidos.push([id, a.x ? r : a]); continue; }
     const base = a?.x ? {} : a || {};
     if (base.k && base.k !== r.k) throw new Error('formato');
     const d = { ...base, ...(base.quem === 'dois' && 'valor' in r && r.valor !== base.valor ? { quem: null, vp1: undefined } : {}), ...r }; delete d.u;
