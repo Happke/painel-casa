@@ -1,8 +1,8 @@
-import * as C from './calc.js?v=21';
-import * as K from './cofre.js?v=21';
-import * as R from './reserva.js?v=21';
-import { origem, lerNuvem, gravarNuvem, codigoDe, linkPessoal } from './nuvem.js?v=21';
-import { interpretar, sugerirCategoria, textoDoArquivo } from './leitura.js?v=21';
+import * as C from './calc.js?v=22';
+import * as K from './cofre.js?v=22';
+import * as R from './reserva.js?v=22';
+import { origem, lerNuvem, gravarNuvem, codigoDe, linkPessoal } from './nuvem.js?v=22';
+import { interpretar, sugerirCategoria, textoDoArquivo } from './leitura.js?v=22';
 
 const { reais, lerValor, lista } = C;
 const TRANCA_MIN = 15;
@@ -453,6 +453,12 @@ function desenha() {
 
 let verBruta = false; // no Caminho do dinheiro: começa fechado, na receita líquida
 const SINAL = { verde: ['↓', 'abaixo do limite'], amarelo: ['=', 'no limite'], vermelho: ['↑', 'acima do limite'] };
+/** Atrasados não entram no limite nem na falta prevista. O valor individual só aparece na visão do dono; no conjunto, o aviso não traz valor. */
+function foraDaConta() {
+  if (T.visao === 'nos') return h('p', { class: 'peq leve' }, h('br'), 'Dívidas e pagamentos atrasados não entram nesta conta.');
+  const v = lista(S.dados, 'atrasado').filter((a) => !a.pago && a.dono !== 'casal' && mostraDetalhe(a)).reduce((s, a) => s + a.valor, 0);
+  return T.visao === S.eu && v > 0 && h('p', { class: 'peq' }, h('br'), `Não inclui ${reais(v)} em pagamentos atrasados. `, h('button', { onclick: () => vaiPara('dividas') }, 'Ver atrasados'));
+}
 function telaPainel(R, cfg) {
   const t = R.totais, hoje = C.hojeLocal(), noCiclo = hoje >= R.ciclo.ini && hoje <= R.ciclo.fim;
   const vazio = !R.receitas.length && !R.fixas.length && !R.gastos.length && !t.media;
@@ -467,6 +473,7 @@ function telaPainel(R, cfg) {
     h('p', { class: `previsao ${t.saldo < 0 ? 'falta' : 'sobra'}` }, acabou
       ? (t.saldo < 0 ? `O ciclo fechou ${reais(-t.saldo)} acima do que cabia.` : `O ciclo fechou com sobra de ${reais(t.saldo)}.`)
       : t.saldo < 0 ? `Se os gastos seguirem a média, faltam ${reais(-t.saldo)} até ${curta(R.ciclo.fim)}.` : `Se os gastos seguirem a média, sobram ${reais(t.saldo)} em ${curta(R.ciclo.fim)}.`),
+    foraDaConta(),
     noCiclo && falta > 0 && h('p', { class: 'peq' }, h('br'), `${falta === 1 ? 'Falta 1 dia já passado' : `Faltam ${falta} dias já passados`} para lançar. Até lá, ${falta === 1 ? 'ele conta' : 'eles contam'} como previsão.`, T.visao === 'nos' && C.pessoasAtivas(S.dados).length > 1 && ' No conjunto, o dia só fica com a cor forte quando os dois lançam ou marcam “dia sem gasto”.'),
     T.filtro !== 'tudo' && h('p', { class: 'peq leve' }, h('br'), t.media ? 'Com este filtro, o limite é a parte que cabe a essas despesas, na proporção da média.' : 'Ainda não há médias para repartir o limite; este é o limite de todas as despesas.'));
   const cal = h('section', { class: 'folha' }, h('h2', {}, 'Dia a dia do ciclo'), h('div', { class: 'cal' }, ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'].map((d) => h('div', { class: 'sem' }, d)),
@@ -831,6 +838,7 @@ function abreLancar() {
       const t = await textoDoArquivo(f, { avisa: (m) => { est.textContent = m; }, pedirSenha: pedeSenhaPdf });
       if (!d.open || !S) return;
       const r = interpretar(t, { hoje }); d.close();
+      if (r.anulados) avisa(`${r.anulados} ${r.anulados > 1 ? 'débitos estornados' : 'débito estornado'} no mesmo dia: não entram como gasto nem como receita.`);
       revisar(r.itens, r.itens.length > 1 ? (r.tipo === 'extrato' ? 'Confira o extrato' : 'Confira a fatura') : r.itens.length ? 'Confira antes de lançar' : 'Não achei valores', t);
     } catch (e) { est.textContent = e?.message === 'formato' ? 'Esse formato não é lido. Use foto, PDF, texto, CSV, OFX ou XML.' : 'Não consegui ler esse arquivo. Você pode lançar digitando.'; arq.value = ''; }
   } });
