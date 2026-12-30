@@ -77,3 +77,16 @@ test('reserva guardada no cartão: só o dono abre, não muda limite nem previs�
   assert.equal(C.posicaoGuardado(r, { itens: { a: { ...g, data: '2026-12-21' }, b: { ...g, data: '2026-12-20' }, c: { ...g, data: '2026-12-22', forma: 'Outro' } } }).livre, 88000);
   const fora = await R.selar(R.prepara(b, 'p1'), 'p1', K.novaChave(), new Map()); assert.ok(!/Cofre Zeta|98765/.test(JSON.stringify(fora)));
 });
+test('limite do cartão: avisa quando as cobranças automáticas não cabem, só o dono abre e nada muda na previsão', async () => {
+  const b = base(), calc = (v) => C.calcular(b, { visao: v, dataRef: '2026-12-30', hoje: '2026-12-30' }).totais, antes = ['p1', 'nos'].map(calc);
+  const r = { k: 'limite', dono: 'p1', desc: 'Cartão Zeta', forma: 'Zeta', total: 100000, valor: 54321, data: '2026-12-30', fecha: '2027-01-12', previstas: [{ dia: 31, desc: 'Assinatura Um', valor: 20000 }, { dia: 3, desc: 'Assinatura Dois', valor: 40000 }, { dia: 13, desc: 'Fora', valor: 5 }, { dia: 30, desc: 'Mesmo dia', valor: 5 }], u: 1 };
+  b.itens.lz = r; assert.deepEqual(['p1', 'nos'].map(calc), antes);
+  const x = C.posicaoLimite(r, b, '2026-12-30'); assert.deepEqual([x.livre, x.soma, x.passa, x.previstas.length, x.vencida], [54321, 60000, 5679, 2, false]);
+  const y = C.posicaoLimite(r, { itens: { a: { k: 'gasto', cartao: true, forma: 'Zeta', data: '2027-01-04', valor: 40000, desc: 'ASSINATURA DOIS LTDA' } } }, '2027-01-13'); assert.deepEqual([y.livre, y.soma, y.passa, y.vencida], [14321, 20000, 5679, true]);
+  const fora = await R.selar(R.prepara(b, 'p1'), 'p1', K.novaChave(), new Map()); assert.ok(!/Cart.o Zeta|54321|Assinatura/.test(JSON.stringify(fora)));
+});
+test('compra informada antes da fatura: a mesma compra na fatura não entra de novo', () => {
+  const g = { k: 'gasto', dono: 'casal', cat: 'Alimentação', valor: 9060, data: '2026-12-30', desc: 'PADARIA MODELO', forma: 'Zeta', cartao: true, informado: true }, n = { k: 'gasto', dono: 'aberto', cat: 'Alimentação', valor: 9060, data: '2026-12-30', desc: 'PADARIA MODELO', forma: 'Zeta', cartao: true };
+  const p = (x, y = {}) => C.planejaEntrada({ itens: { a: { ...g, ...y } } }, { b: { ...n, ...x } }, true);
+  assert.deepEqual([p({}).repetidas.length, p({ data: '2026-12-31' }).duvidas.length, p({ data: '2026-12-31' }, { informado: undefined }).novos.length], [1, 1, 1]);
+});
