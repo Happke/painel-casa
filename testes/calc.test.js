@@ -243,3 +243,11 @@ test('ciclo com início excepcional: vizinhos se encaixam e o que é mensal cont
   const R = (d) => { const t = C.calcular({ itens }, { visao: 'p1', dataRef: d, hoje: '2026-12-30' }).totais; return [t.receita, t.fixas, t.real]; };
   assert.deepEqual([R('2026-12-10'), R('2026-12-30'), R('2027-02-01')], [[1000, 100, 0], [1000, 107, 30], [1000, 100, 0]]);
 });
+test('regra que corrige a categoria: pega também as classificadas à mão, sem mudar de quem é', () => {
+  const r = { k: 'regra', nomes: ['lava tudo'], para: 'casal|l2', cat: 'Moradia', fixaCat: true, corrige: true }, g = (x) => ({ k: 'gasto', cartao: true, portador: 'p2', valor: 1000, data: '2026-12-01', desc: 'LAVA TUDO 02', cat: 'Transporte', dono: 'aberto', u: 5, ...x });
+  const itens = { a: g(), b: g({ dono: 'p1', man: true, cat: 'Outros' }), c: g({ cat: 'Moradia' }), d: g({ desc: 'LAVA JATO' }), e: g({ x: true }) };
+  assert.deepEqual(C.corrigidas(itens, [r]).map((x) => [x.id, x.cat, x.g.dono]), [['a', 'Moradia', 'aberto'], ['b', 'Moradia', 'p1']]);
+  assert.deepEqual(C.corrigidas(itens, [{ ...r, corrige: undefined }]), []);
+  assert.equal(C.sugestaoDe(itens.a, [r]), 'casal|l2');
+  assert.deepEqual(C.recomeco({ itens: { ...itens, r } }, { ate: 9 }).compras.map((x) => [x.id, x.depois.cat]), [['b', 'Outros']]);
+});

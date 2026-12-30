@@ -1,8 +1,8 @@
-import * as C from './calc.js?v=15';
-import * as K from './cofre.js?v=15';
-import * as R from './reserva.js?v=15';
-import { origem, lerNuvem, gravarNuvem, codigoDe, linkPessoal } from './nuvem.js?v=15';
-import { interpretar, sugerirCategoria, textoDoArquivo } from './leitura.js?v=15';
+import * as C from './calc.js?v=16';
+import * as K from './cofre.js?v=16';
+import * as R from './reserva.js?v=16';
+import { origem, lerNuvem, gravarNuvem, codigoDe, linkPessoal } from './nuvem.js?v=16';
+import { interpretar, sugerirCategoria, textoDoArquivo } from './leitura.js?v=16';
 
 const { reais, lerValor, lista } = C;
 const TRANCA_MIN = 15;
@@ -348,8 +348,9 @@ const nomeProprio = (e, a, d) => (Object.values(e.itens).some((r) => r.k === 're
 const NOMES = { config: 'Ajustes', receita: 'Receita', desconto: 'Desconto', fixa: 'Conta fixa', media: 'Média', dia: 'Dia sem gasto', pago: 'Pagamento', atrasado: 'Atrasado', divida: 'Dívida', regra: 'Regra de loja', gasto: 'Gasto' };
 const planoDe = (e) => { try { const { [RECOMECO]: _, ...itens } = e.itens, p = C.planejaEntrada(S.dados, itens, true), r = planoRecomeco(e), junto = { ...S.dados.itens };
   for (const x of r?.compras || []) junto[x.id] = x.depois; for (const { id, ...x } of p.regs) junto[id] = x;
-  const pont = itens[PONTUAIS] && !S.dados.itens[PONTUAIS] ? C.pontuaisDe({ itens: junto }) : []; return { ...p, pont, rec: r && r.compras.length + r.regras.length ? r : null, marca: r }; } catch { return null; } };
-const resumoPlano = (p) => JSON.stringify([p.regs, p.duvidas, p.repetidas.length, p.mantidos.length, p.rec, p.pont]);
+  const cor = C.corrigidas(junto, p.regs.filter((x) => x.k === 'regra' && !S.dados.itens[x.id])); for (const x of cor) junto[x.id] = { ...x.g, cat: x.cat };
+  const pont = itens[PONTUAIS] && !S.dados.itens[PONTUAIS] ? C.pontuaisDe({ itens: junto }) : []; return { ...p, pont, cor, rec: r && r.compras.length + r.regras.length ? r : null, marca: r }; } catch { return null; } };
+const resumoPlano = (p) => JSON.stringify([p.regs, p.duvidas, p.repetidas.length, p.mantidos.length, p.rec, p.pont, p.cor]);
 const PONTUAIS = 'pontuais_1';
 /** Troca pelo nome próprio da regra os lançamentos que ainda trazem o nome do banco, em qualquer aparelho. */
 function acertaNomes() {
@@ -368,6 +369,9 @@ async function respondeEnvio(e, sim, visto, extras = []) {
   if (!p || resumoPlano(p) !== visto) { desenha(); avisa('O painel mudou nesse meio-tempo. Confira o resumo de novo.', 8000); return; }
   const rec = p.marca && aplicaRecomeco(p.marca);
   grava(...(rec ? [rec] : []), ...p.regs, ...p.duvidas.filter(([id]) => extras.includes(id)).map(([, r]) => r), reg); acertaNomes();
+  const cor = p.cor.filter((x) => S.dados.itens[x.id] && !S.dados.itens[x.id].x), feita = (x) => rec && S.dados.itens[x.id].u === rec.ate + 1; // as que acabaram de recomeçar guardam a data do recomeço, para ainda dar para desfazer
+  for (const x of cor.filter(feita)) S.dados.itens[x.id] = { ...S.dados.itens[x.id], cat: x.cat };
+  if (cor.length) grava(...cor.map((x) => (feita(x) ? null : { ...S.dados.itens[x.id], id: x.id, cat: x.cat })).filter(Boolean), reg);
   if (p.pont.length) grava(...p.pont.filter((x) => S.dados.itens[x.id] && !S.dados.itens[x.id].x).map((x) => ({ ...S.dados.itens[x.id], id: x.id, pontual: true, motP: x.motivo })));
   avisa('Incluído no painel.');
 }
@@ -384,8 +388,9 @@ function folhaCaixa() {
     const duv = p.duvidas.map(([id, r, g]) => ({ id, r, g, c: (duvidasMarcadas[`${e.id}:${id}`] ||= h('input', { type: 'checkbox' })) }));
     const gastos = p.novos.map(([, r]) => r).filter((r) => r.k === 'gasto'), outros = p.novos.length - gastos.length;
     return h('section', { class: 'folha' }, h('h2', {}, `Chegou da conversa: ${e.titulo}`),
-      h('p', {}, [gastos.length > 0 && `${n(gastos.length, 'gasto novo', 'gastos novos')}, ${reais(gastos.reduce((a, g) => a + g.valor, 0))}`, n(outros, 'outro registro novo', 'outros registros novos'), n(p.retirados.length, 'registro a retirar', 'registros a retirar')].filter(Boolean).join('; ') || (p.alterados.length || p.duvidas.length || p.rec || p.pont.length ? '' : 'Nada novo: tudo isto já está no painel.')),
+      h('p', {}, [gastos.length > 0 && `${n(gastos.length, 'gasto novo', 'gastos novos')}, ${reais(gastos.reduce((a, g) => a + g.valor, 0))}`, n(outros, 'outro registro novo', 'outros registros novos'), n(p.retirados.length, 'registro a retirar', 'registros a retirar')].filter(Boolean).join('; ') || (p.alterados.length || p.duvidas.length || p.rec || p.pont.length || p.cor.length ? '' : 'Nada novo: tudo isto já está no painel.')),
       p.rec?.compras.length > 0 && h('p', {}, h('strong', {}, 'Recomeça a classificação. '), `${p.rec.compras.length} ${p.rec.compras.length === 1 ? 'compra já classificada volta' : 'compras já classificadas voltam'} para “a classificar”, com a sugestão pronta. Valores e datas não mudam, e dá para desfazer em Classificar compras. Depois disso, vale sempre o que vocês marcarem.`),
+      p.cor.length > 0 && h('div', {}, h('p', {}, h('strong', {}, `Muda a categoria (${p.cor.length}). `), 'Vale também para as já classificadas. Valores, datas e de quem é não mudam.'), h('ul', { class: 'peq' }, [...new Set(p.cor.map((x) => `${x.g.desc}|${x.g.cat}|${x.cat}`))].map((c) => { const [d, de, para] = c.split('|'), l = p.cor.filter((x) => x.g.desc === d && x.g.cat === de && x.cat === para); return h('li', {}, `${d}: de ${de} para ${para}. ${l.length} ${l.length === 1 ? 'compra' : 'compras'}, ${reais(l.reduce((a, x) => a + x.g.valor, 0))}.`); }))),
       p.pont.length > 0 && h('div', {}, h('p', {}, h('strong', {}, `Viram pontuais (${p.pont.length}: ${reais(p.pont.reduce((a, x) => a + x.g.valor, 0))}). `), 'Saem da média dos próximos meses e continuam no gasto do ciclo em que aconteceram. Para mudar, abra a compra.'), h('details', {}, h('summary', {}, 'Ver quais e por quê'), h('ul', { class: 'peq' }, p.pont.map(({ g, motivo }) => h('li', {}, `${curta(g.data)} · ${g.desc}: ${reais(g.valor)}. Motivo: ${motivo}.`))))),
       p.alterados.length > 0 && h('div', {}, h('p', {}, h('strong', {}, `Muda o que já está no painel (${p.alterados.length}):`)), h('ul', { class: 'peq' }, p.alterados.map(([, a0, d]) => [nomeProprio(e, a0, d), d]).map(([a, d]) => h('li', {}, mostraDetalhe(a) && mostraDetalhe(d) ? `${[NOMES[d.k], nome(a) || nome(d)].filter(Boolean).join(' ')}: ${muda(a, d)}` : linha(d))))),
       duv.length > 0 && h('div', {}, h('p', {}, h('strong', {}, `Podem ser repetidas (${duv.length}). `), 'Marque só as que são outra compra; as desmarcadas não entram.'), duv.map(({ r, g, c }) => h('label', { class: 'marca' }, c, h('span', {}, `${curta(r.data)} · ${r.desc}: ${reais(r.valor)}. `, h('small', { class: 'leve' }, `Já existe em ${curta(g.orig || g.data)}: ${g.desc}${g.forma ? `, ${g.forma}` : ''}.`))))),
@@ -677,7 +682,8 @@ function aplicaRecomeco(p) {
 }
 function desfazRecomeco() {
   const a = S.dados.itens[RECOMECO], meu = ({ id }) => S.dados.itens[id]?.u === a.ate + 1, volta = a.antes.filter(meu), n = volta.length;
-  grava(...volta.map((v) => ({ ...S.dados.itens[v.id], ...v })), ...a.regras.filter(meu), { ...a, id: RECOMECO, antes: undefined, regras: undefined }); avisa(`${n} ${n === 1 ? 'compra voltou' : 'compras voltaram'} ao que era.${a.antes.length > n ? ' As que vocês mudaram depois ficaram como estão.' : ''}`, 7000);
+  const fixas = lista(S.dados, 'regra').filter((r) => r.corrige);
+  grava(...volta.map((v) => ({ ...S.dados.itens[v.id], ...v, cat: C.regraDeNome(fixas, S.dados.itens[v.id].desc)?.cat || v.cat })), ...a.regras.filter(meu), { ...a, id: RECOMECO, antes: undefined, regras: undefined }); avisa(`${n} ${n === 1 ? 'compra voltou' : 'compras voltaram'} ao que era.${a.antes.length > n ? ' As que vocês mudaram depois ficaram como estão.' : ''}`, 7000);
 }
 /** Sinal de classificação das compras de cartão: cor e ícone próprios, diferentes das cores do calendário. */
 const deOnde = (g) => `${g.conta ? 'conta de' : 'cartão com'} ${nomeDono(g.portador)}`;
