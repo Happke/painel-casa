@@ -1,8 +1,8 @@
-import * as C from './calc.js?v=10';
-import * as K from './cofre.js?v=10';
-import * as R from './reserva.js?v=10';
-import { origem, lerNuvem, gravarNuvem, codigoDe, linkPessoal } from './nuvem.js?v=10';
-import { interpretar, sugerirCategoria, textoDoArquivo } from './leitura.js?v=10';
+import * as C from './calc.js?v=11';
+import * as K from './cofre.js?v=11';
+import * as R from './reserva.js?v=11';
+import { origem, lerNuvem, gravarNuvem, codigoDe, linkPessoal } from './nuvem.js?v=11';
+import { interpretar, sugerirCategoria, textoDoArquivo } from './leitura.js?v=11';
 
 const { reais, lerValor, lista } = C;
 const TRANCA_MIN = 15;
@@ -323,7 +323,7 @@ function lerDados(j) {
 /** Aplica dados recebidos por arquivo. O que eles não trazem fica como está. */
 function incorpora(novo) {
   for (const [id, r] of Object.entries(novo)) if ((r.k === 'divida' || r.k === 'atrasado') && !r.dono && !S.dados.itens[id]?.dono) novo = { ...novo, [id]: { ...r, dono: S.eu } };
-  const p = C.planejaEntrada(S.dados, novo); grava(...p.regs); return p.repetidas.length; }
+  const p = C.planejaEntrada(S.dados, novo); grava(...p.regs); return p; }
 
 /* ---------- caixa de entrada: envios preparados na conversa, já trancados ---------- */
 async function buscaCaixa() {
@@ -346,8 +346,8 @@ async function buscaCaixa() {
 const novosDaCaixa = () => (S.chegou || []).filter((e) => { const r = S.dados.itens[`receb_${e.id}`]; return !r || r.x; });
 const NOMES = { config: 'Ajustes', receita: 'Receita', desconto: 'Desconto', fixa: 'Conta fixa', media: 'Média', dia: 'Dia sem gasto', pago: 'Pagamento', atrasado: 'Atrasado', divida: 'Dívida', regra: 'Regra de loja', gasto: 'Gasto' };
 const planoDe = (e) => { try { return C.planejaEntrada(S.dados, e.itens, true); } catch { return null; } };
-const resumoPlano = (p) => JSON.stringify([p.regs, p.repetidas.length, p.mantidos.length]);
-async function respondeEnvio(e, sim, visto) {
+const resumoPlano = (p) => JSON.stringify([p.regs, p.duvidas, p.repetidas.length, p.mantidos.length]);
+async function respondeEnvio(e, sim, visto, extras = []) {
   const s = S, reg = { id: `receb_${e.id}`, k: 'recebido', sim, em: C.hojeLocal() };
   avisa('Conferindo com a planilha…', 0);
   try { await sincroniza(); } catch { avisa('Sem conexão com a planilha. Nada mudou; tente de novo em instantes.', 8000); return; }
@@ -356,8 +356,9 @@ async function respondeEnvio(e, sim, visto) {
   if (!sim) { grava(reg); avisa('Recusado. Nada entrou no painel. Dá para rever em Ajustes.', 7000); return; }
   const p = planoDe(e);
   if (!p || resumoPlano(p) !== visto) { desenha(); avisa('O painel mudou nesse meio-tempo. Confira o resumo de novo.', 8000); return; }
-  grava(...p.regs, reg); avisa('Incluído no painel.');
+  grava(...p.regs, ...p.duvidas.filter(([id]) => extras.includes(id)).map(([, r]) => r), reg); avisa('Incluído no painel.');
 }
+const duvidasMarcadas = {}; // as marcas sobrevivem a um redesenho da tela
 function folhaCaixa() {
   return novosDaCaixa().map((e) => {
     const p = planoDe(e); if (!p) return h('section', { class: 'folha' }, h('h2', {}, `Chegou da conversa: ${e.titulo}`), h('p', { class: 'erro' }, 'Este envio não combina com o que está no painel. Avise na conversa.'), h('button', { onclick: () => respondeEnvio(e, false) }, 'Recusar'));
@@ -367,13 +368,15 @@ function folhaCaixa() {
     const CAMPOS = { valor: 'valor', data: 'data', venc: 'vencimento', dono: 'de quem é', local: 'local', desc: 'nome', cat: 'categoria', status: 'situação', dia: 'dia' };
     const muda = (a, d) => { const l = Object.keys(CAMPOS).filter((c) => (a[c] ?? null) !== (d[c] ?? null)).map((c) => `${CAMPOS[c]}: de ${mostra(c, a[c])} para ${mostra(c, d[c])}`); return l.join('; ') || 'outros detalhes'; };
     const linha = (r) => !mostraDetalhe({ ...r }) ? `${NOMES[r.k]} (abra a visão individual para ver)` : [NOMES[r.k], r.data && curta(r.data), nome(r), typeof r.valor === 'number' && reais(r.valor), r.k === 'gasto' && nomeDono(r.dono)].filter(Boolean).join(' · ');
+    const duv = p.duvidas.map(([id, r, g]) => ({ id, r, g, c: (duvidasMarcadas[`${e.id}:${id}`] ||= h('input', { type: 'checkbox' })) }));
     const gastos = p.novos.map(([, r]) => r).filter((r) => r.k === 'gasto'), outros = p.novos.length - gastos.length;
     return h('section', { class: 'folha' }, h('h2', {}, `Chegou da conversa: ${e.titulo}`),
-      h('p', {}, [gastos.length > 0 && `${n(gastos.length, 'gasto novo', 'gastos novos')}, ${reais(gastos.reduce((a, g) => a + g.valor, 0))}`, n(outros, 'outro registro novo', 'outros registros novos'), n(p.retirados.length, 'registro a retirar', 'registros a retirar')].filter(Boolean).join('; ') || (p.alterados.length ? '' : 'Nada novo: tudo isto já está no painel.')),
+      h('p', {}, [gastos.length > 0 && `${n(gastos.length, 'gasto novo', 'gastos novos')}, ${reais(gastos.reduce((a, g) => a + g.valor, 0))}`, n(outros, 'outro registro novo', 'outros registros novos'), n(p.retirados.length, 'registro a retirar', 'registros a retirar')].filter(Boolean).join('; ') || (p.alterados.length || p.duvidas.length ? '' : 'Nada novo: tudo isto já está no painel.')),
       p.alterados.length > 0 && h('div', {}, h('p', {}, h('strong', {}, `Muda o que já está no painel (${p.alterados.length}):`)), h('ul', { class: 'peq' }, p.alterados.map(([, a, d]) => h('li', {}, mostraDetalhe(a) && mostraDetalhe(d) ? `${NOMES[d.k]} ${nome(a) || nome(d)}: ${muda(a, d)}` : linha(d))))),
+      duv.length > 0 && h('div', {}, h('p', {}, h('strong', {}, `Podem ser repetidas (${duv.length}). `), 'Marque só as que são outra compra; as desmarcadas não entram.'), duv.map(({ r, g, c }) => h('label', { class: 'marca' }, c, h('span', {}, `${curta(r.data)} · ${r.desc}: ${reais(r.valor)}. `, h('small', { class: 'leve' }, `Já existe em ${curta(g.orig || g.data)}: ${g.desc}${g.forma ? `, ${g.forma}` : ''}.`))))),
       (p.repetidas.length > 0 || p.mantidos.length > 0) && h('p', { class: 'peq leve' }, [n(p.repetidas.length, 'compra já lançada não será repetida', 'compras já lançadas não serão repetidas'), n(p.mantidos.length, 'registro que vocês já classificaram ou apagaram fica como está', 'registros que vocês já classificaram ou apagaram ficam como estão')].filter(Boolean).join('; ')),
       p.novos.length + p.retirados.length > 0 && h('details', {}, h('summary', {}, 'Ver tudo antes de incluir'), h('ul', { class: 'peq' }, p.novos.map(([, r]) => h('li', {}, linha(r))), p.retirados.map(([, r]) => h('li', {}, `Retira: ${linha(r)}`)))),
-      h('div', { class: 'linha' }, h('button', { class: 'forte', onclick: () => respondeEnvio(e, true, visto) }, p.regs.length ? 'Incluir no painel' : 'Entendi'), p.regs.length > 0 && h('button', { onclick: () => respondeEnvio(e, false) }, 'Recusar')));
+      h('div', { class: 'linha' }, h('button', { class: 'forte', onclick: () => respondeEnvio(e, true, visto, duv.filter((x) => x.c.checked).map((x) => x.id)) }, p.regs.length + duv.length ? 'Incluir no painel' : 'Entendi'), p.regs.length + duv.length > 0 && h('button', { onclick: () => respondeEnvio(e, false) }, 'Recusar')));
   });
 }
 function folhaCodigo() {
@@ -399,7 +402,7 @@ const nomeLocal = (l) => C.config(S.dados).locais[l]?.nome;
 const pct = (p1) => { const { nomes } = C.config(S.dados), f = (n) => `${n.toLocaleString('pt-BR', { maximumFractionDigits: 1 })}%`; return p1 === null ? '–' : `${nomes.p1} ${f(p1)} · ${nomes.p2} ${f(Math.round((100 - p1) * 10) / 10)}`; };
 const quemPagou = (r) => (r?.quem === 'dois' ? 'pagaram os dois' : r?.quem ? `pagou ${nomeDono(r.quem)}` : null);
 /** Texto curto sob cada despesa: de quem é, onde e quem pagou. */
-const selo = (i, r) => (i.dono !== 'casal' ? [nomeDono(i.dono), r?.quem && r.quem !== i.dono && quemPagou(r)].filter(Boolean).join(' · ') : ['Casal', nomeLocal(i.local) || (temLocais() && 'local a definir'), quemPagou(r)].filter(Boolean).join(' · '));
+const selo = (i, r) => (i.dono !== 'casal' ? [nomeDono(i.dono), r?.quem && r.quem !== i.dono && quemPagou(r), i.ress && r?.quem !== i.dono && 'já ressarcido'].filter(Boolean).join(' · ') : ['Casal', nomeLocal(i.local) || (temLocais() && 'local a definir'), quemPagou(r)].filter(Boolean).join(' · '));
 const opDonosGasto = () => [...opDonos(), ['aberto', 'A classificar depois']];
 const categorias = () => [...new Set([...lista(S.dados, 'media'), ...lista(S.dados, 'gasto')].map((i) => i.cat).concat('Outros'))].sort((a, b) => a.localeCompare(b, 'pt-BR'));
 
@@ -434,7 +437,7 @@ function telaPainel(R, cfg) {
   const t = R.totais, hoje = C.hojeLocal(), noCiclo = hoje >= R.ciclo.ini && hoje <= R.ciclo.fim;
   const vazio = !R.receitas.length && !R.fixas.length && !R.gastos.length && !t.media;
   const ab = lista(S.dados, 'gasto').filter((g) => g.dono === 'aberto'), abC = ab.filter((g) => g.data >= R.ciclo.ini && g.data <= R.ciclo.fim), som = (l) => reais(l.reduce((a, g) => a + g.valor, 0));
-  const pend = ab.length > 0 && h('section', { class: 'folha' }, h('h2', {}, `${ab.length} ${ab.length === 1 ? 'compra' : 'compras'} a classificar: ${som(ab)}`), h('p', {}, `Falta dizer se são individuais ou do casal: ${som(abC)} neste ciclo e ${som(ab.filter((g) => g.data < R.ciclo.ini))} em ciclos anteriores, que formam a média. Todas já pesam no limite, nas metas e no calendário. Por enquanto contam para o dono do cartão; ao classificar, passam para o lugar certo. `, T.visao !== 'nos' && `Nas contas de ${nomeDono(T.visao)} entram ${som(abC.filter((g) => C.donoNaConta(g) === T.visao))} deste ciclo.`), h('button', { class: 'forte', onclick: () => vaiPara('classificar') }, 'Classificar compras'));
+  const pend = ab.length > 0 && h('section', { class: 'folha' }, h('h2', {}, `${ab.length} ${ab.length === 1 ? 'compra' : 'compras'} a classificar: ${som(ab)}`), h('p', {}, `Falta dizer se são individuais ou do casal: ${som(abC)} neste ciclo e ${som(ab.filter((g) => g.data < R.ciclo.ini))} em ciclos anteriores, que formam a média. Todas já pesam no limite, nas metas e no calendário. Por enquanto contam para o dono do cartão ou da conta; ao classificar, passam para o lugar certo. `, T.visao !== 'nos' && `Nas contas de ${nomeDono(T.visao)} entram ${som(abC.filter((g) => C.donoNaConta(g) === T.visao))} deste ciclo.`), h('button', { class: 'forte', onclick: () => vaiPara('classificar') }, 'Classificar compras'));
   if (vazio) return [folhaCaixa(), pend, h('section', { class: 'folha' }, h('h2', {}, 'Ainda sem dados'), h('p', {}, `Nada foi lançado para ${T.visao === 'nos' ? 'o casal' : nomeDono(T.visao)}. As receitas e contas entram em Contas; os gastos do dia, em Lançar.`), h('button', { class: 'forte', onclick: () => vaiPara('contas') }, 'Cadastrar receitas e contas'))];
   const falta = R.calendario.filter((d) => d.atrasadoLancar).length;
   const limite = Math.max(0, t.limiteHoje), acabou = t.diasAbertos === 0;
@@ -490,7 +493,7 @@ function perguntaSimilares(base, v, aplica, livre = () => true) {
   const todas = (sim) => { for (const l of linhas) l.c.checked = sim; conta(); };
   formulario('Aplicar às parecidas?', [h('p', {}, `${achadas.length === 1 ? 'Há mais 1 compra parecida' : `Há mais ${achadas.length} compras parecidas`} com “${desc}” sem ajuste de vocês, somando ${reais(achadas.reduce((a, g) => a + g.valor, 0))}. Marcar também como “${rotuloPara(v)}”?`),
     gen && h('p', { class: 'erro' }, 'Este nome cobre compras de tipos diferentes. Por isso nenhuma veio marcada.'), res, h('div', { class: 'linha' }, h('button', { type: 'button', onclick: () => todas(true) }, 'Marcar todas'), h('button', { type: 'button', onclick: () => todas(false) }, 'Desmarcar todas')),
-    linhas.map(({ g, c }) => h('div', { class: 'revisa' }, h('label', { class: 'marca' }, c, h('span', {}, `${curta(g.data)} · ${g.desc}: ${reais(g.valor)}`, g.portador && h('small', { class: 'leve' }, ` cartão com ${nomeDono(g.portador)}`)))))],
+    linhas.map(({ g, c }) => h('div', { class: 'revisa' }, h('label', { class: 'marca' }, c, h('span', {}, `${curta(g.data)} · ${g.desc}: ${reais(g.valor)}`, g.portador && h('small', { class: 'leve' }, ` ${deOnde(g)}`)))))],
   () => { const m = new Set(linhas.filter((l) => l.c.checked).map((l) => l.g.id)); if (!m.size) return 'Marque alguma, ou toque em Cancelar.'; aplica(m); }, { rotulo: 'Aplicar às marcadas' });
 }
 function telaClassificar() {
@@ -518,11 +521,11 @@ function telaClassificar() {
   return [h('section', { class: 'folha' }, h('h2', {}, todas.length ? `${todas.length} ${todas.length === 1 ? 'compra' : 'compras'}${verTodas ? '' : ' a classificar'}: ${soma(todas)}` : 'Tudo classificado'), h('p', {}, 'Marque uma categoria inteira, uma loja ou uma compra só. A escolha da loja fica guardada para as próximas faturas. As sugestões são palpites pelo nome da loja e pela data: confira.'),
     h('p', {}, h('button', { onclick: () => { verTodas = !verTodas; desenha(); } }, verTodas ? 'Ver só as que faltam' : 'Rever também as já classificadas')),
     verTodas && h('p', {}, h('small', { class: 'etq falta-cl' }, `? ${todas.filter((g) => g.dono === 'aberto').length} a classificar: ${soma(todas.filter((g) => g.dono === 'aberto'))}`)),
-    todas.some((g) => g.sug && atual(g) === '') && h('p', {}, h('button', { onclick: () => usaSug(todas) }, 'Preencher tudo com as sugestões')), h('p', { class: 'peq leve' }, 'Até lá, cada uma já pesa no limite do dono do cartão. Nada muda até você tocar em Salvar.')),
+    todas.some((g) => g.sug && atual(g) === '') && h('p', {}, h('button', { onclick: () => usaSug(todas) }, 'Preencher tudo com as sugestões')), h('p', { class: 'peq leve' }, 'Até lá, cada uma já pesa no limite do dono do cartão ou da conta. Nada muda até você tocar em Salvar.')),
   rascunho.size > 0 && h('div', { class: 'salvar' }, h('button', { class: 'forte', onclick: salvar }, `Salvar ${rascunho.size} ${rascunho.size === 1 ? 'escolha' : 'escolhas'}`), h('button', { onclick: () => { rascunho = new Map(); desenha(); } }, 'Desfazer')),
   junta(todas, (g) => g.cat).map((lc) => h('section', { class: 'folha' }, h('h2', {}, `${lc[0].cat}: ${soma(lc)}`), campo('Todas desta categoria', seletor(lc, `Todas de ${lc[0].cat}`, desenha)), lc.some((g) => g.sug && atual(g) === '') && h('p', {}, h('button', { onclick: () => usaSug(lc) }, 'Usar as sugestões nesta categoria')),
-    dobra(`c:${lc[0].cat}`, `Ver por loja (${junta(lc, (g) => C.chaveLoja(g.desc)).length})`, () => junta(lc, (g) => C.chaveLoja(g.desc)).map((l) => h('div', { class: `loja borda ${estadoCl(l)}` }, h('div', { class: 'cab' }, h('strong', {}, l[0].desc), h('span', { class: 'num' }, soma(l))), h('small', { class: 'leve' }, [`${l.length} ${l.length === 1 ? 'compra' : 'compras'}`, l.length === 1 && curta(l[0].data), l.length === 1 && l[0].portador && `cartão com ${nomeDono(l[0].portador)}`, sugDe(l)].filter(Boolean).join(' · ')), etiqueta(l), seletor(l, l[0].desc, desenha),
-      l.length > 1 && dobra(`l:${lc[0].cat}:${l[0].desc}`, 'Uma por uma', () => l.sort((a, b) => (a.data < b.data ? 1 : -1)).map((g) => h('div', { class: `loja borda ${estadoCl([g])}` }, h('div', { class: 'cab' }, h('span', {}, `${curta(g.data)}${g.portador ? ` · cartão com ${nomeDono(g.portador)}` : ''}`), h('span', { class: 'num' }, reais(g.valor))), etiqueta([g]), seletor([g], `${g.desc}, ${curta(g.data)}`, desenha)))))))))];
+    dobra(`c:${lc[0].cat}`, `Ver por loja (${junta(lc, (g) => C.chaveLoja(g.desc)).length})`, () => junta(lc, (g) => C.chaveLoja(g.desc)).map((l) => h('div', { class: `loja borda ${estadoCl(l)}` }, h('div', { class: 'cab' }, h('strong', {}, l[0].desc), h('span', { class: 'num' }, soma(l))), h('small', { class: 'leve' }, [`${l.length} ${l.length === 1 ? 'compra' : 'compras'}`, l.length === 1 && curta(l[0].data), l.length === 1 && l[0].portador && deOnde(l[0]), sugDe(l)].filter(Boolean).join(' · ')), etiqueta(l), seletor(l, l[0].desc, desenha),
+      l.length > 1 && dobra(`l:${lc[0].cat}:${l[0].desc}`, 'Uma por uma', () => l.sort((a, b) => (a.data < b.data ? 1 : -1)).map((g) => h('div', { class: `loja borda ${estadoCl([g])}` }, h('div', { class: 'cab' }, h('span', {}, `${curta(g.data)}${g.portador ? ` · ${deOnde(g)}` : ''}`), h('span', { class: 'num' }, reais(g.valor))), etiqueta([g]), seletor([g], `${g.desc}, ${curta(g.data)}`, desenha)))))))))];
 }
 
 /* ---------- despesas do casal: por local e por quem pagou ---------- */
@@ -572,7 +575,7 @@ function formLocais() {
   const ops = () => [['', 'A definir'], ['l1', n1.value.trim() || `Local de ${cfg.nomes.p1}`], ['l2', n2.value.trim() || `Local de ${cfg.nomes.p2}`], ['l3', cfg.locais.l3.nome]];
   const linhas = todas.map((i) => ({ i, s: escolhe(i.local || '', ops()) }));
   for (const n of [n1, n2]) n.addEventListener('input', () => { for (const { s } of linhas) ops().forEach(([, t], k) => { s.options[k].textContent = t; }); });
-  formulario('Locais das despesas do casal', [h('p', {}, 'Pela regra geral, cada um arca com as despesas de um dos locais. As de outras cidades, de passagem, cabem a quem lançou: o dono do cartão ou quem digitou. As exceções se marcam em cada despesa.'),
+  formulario('Locais das despesas do casal', [h('p', {}, 'Pela regra geral, cada um arca com as despesas de um dos locais. As de outras cidades, de passagem, cabem a quem lançou: o dono do cartão ou da conta, ou quem digitou. As exceções se marcam em cada despesa.'),
     campo(`Local com despesas de ${cfg.nomes.p1}`, n1), campo(`Local com despesas de ${cfg.nomes.p2}`, n2),
     linhas.length > 0 && [h('p', {}, 'A qual local pertence cada uma?'), linhas.map(({ i, s }) => campo(`${i.desc || `Média: ${i.cat}`} (${reais(i.valor)})`, s))]], () => {
     const a = n1.value.trim(), b = n2.value.trim(); if (!a || !b) return 'Escreva o nome dos dois locais.'; if (a.toLowerCase() === b.toLowerCase()) return 'Os dois locais precisam de nomes diferentes.';
@@ -618,13 +621,14 @@ function abreDia(data) {
 }
 
 /** Sinal de classificação das compras de cartão: cor e ícone próprios, diferentes das cores do calendário. */
+const deOnde = (g) => `${g.conta ? 'conta de' : 'cartão com'} ${nomeDono(g.portador)}`;
 const sinalDe = (g) => (g.dono === 'aberto' ? h('small', { class: 'etq falta-cl' }, '? a classificar') : g.cartao ? h('small', { class: 'etq ja-cl' }, '✓ classificada') : null);
 const corDe = (g) => (g.dono === 'aberto' ? ' falta-cl' : g.cartao ? ' ja-cl' : '');
 function telaGastos(R) {
   const ab = R.gastos.filter((g) => g.item.dono === 'aberto');
   const porDia = new Map(); for (const g of [...R.gastos].sort((a, b) => (b.data > a.data ? 1 : b.data < a.data ? -1 : b.item.u - a.item.u))) { if (!porDia.has(g.data)) porDia.set(g.data, []); porDia.get(g.data).push(g); }
-  return h('section', { class: 'folha' }, h('p', {}, h('button', { onclick: () => vaiPara('classificar') }, 'Classificar compras')), h('h2', {}, `Gastos lançados: ${reais(R.totais.real)}`), ab.length > 0 && h('p', {}, h('small', { class: 'etq falta-cl' }, `? ${ab.length} a classificar: ${reais(ab.reduce((a, g) => a + g.parte, 0))}`), ' Já contam no total; por enquanto, para o dono do cartão.'), porDia.size ? [...porDia].map(([d, l]) => [h('div', { class: 'grupo' }, h('span', {}, longa(d)), h('span', { class: 'num' }, reais(l.reduce((a, g) => a + g.parte, 0)))),
-    l.map((g) => h('button', { class: `item borda${corDe(g.item)}`, onclick: () => formGasto(comId(g.item)) }, h('span', {}, g.item.desc, sinalDe(g.item), h('small', {}, [g.item.cat, g.item.dono !== 'aberto' && selo(g.item, g.reg), g.item.forma, g.item.portador && `cartão com ${nomeDono(g.item.portador)}`, g.item.pontual && 'pontual'].filter(Boolean).join(' · '))), h('span', { class: 'num' }, reais(g.parte))))])
+  return h('section', { class: 'folha' }, h('p', {}, h('button', { onclick: () => vaiPara('classificar') }, 'Classificar compras')), h('h2', {}, `Gastos lançados: ${reais(R.totais.real)}`), ab.length > 0 && h('p', {}, h('small', { class: 'etq falta-cl' }, `? ${ab.length} a classificar: ${reais(ab.reduce((a, g) => a + g.parte, 0))}`), ' Já contam no total; por enquanto, para o dono do cartão ou da conta.'), porDia.size ? [...porDia].map(([d, l]) => [h('div', { class: 'grupo' }, h('span', {}, longa(d)), h('span', { class: 'num' }, reais(l.reduce((a, g) => a + g.parte, 0)))),
+    l.map((g) => h('button', { class: `item borda${corDe(g.item)}`, onclick: () => formGasto(comId(g.item)) }, h('span', {}, g.item.desc, sinalDe(g.item), h('small', {}, [g.item.cat, g.item.dono !== 'aberto' && selo(g.item, g.reg), g.item.forma, g.item.portador && deOnde(g.item), g.item.pontual && 'pontual'].filter(Boolean).join(' · '))), h('span', { class: 'num' }, reais(g.parte))))])
     : h('p', { class: 'leve' }, 'Nenhum gasto neste ciclo. Toque em Lançar para registrar o primeiro.'));
 }
 
@@ -676,15 +680,38 @@ const dt = (v) => h('input', { type: 'date', value: v || '' });
 function catCampo(v) { const id = `cats${Math.random()}`; const i = txt(v, { list: id }); return { i, no: [campo('Categoria', i), h('datalist', { id }, categorias().map((c) => h('option', { value: c })))] }; }
 const donoPadrao = () => (T.filtro === 'casal' ? 'casal' : T.visao === 'nos' ? S.eu : T.visao);
 
+/** Compra que mistura coisas (mercado, casa, pessoal): separa em partes, cada uma com valor, categoria e dono. */
+function formDividir(g) {
+  const partes = [], cx = h('div'), res = h('p', { role: 'status' });
+  const conta = () => { const s = partes.reduce((a, p) => a + (lerValor(p.v.value) || 0), 0), r = g.valor - s; res.textContent = `Fica na compra original: ${reais(r)}, em ${g.cat}, ${rotuloPara(paraDe(g)).toLowerCase() === 'a classificar' ? 'a classificar' : rotuloPara(paraDe(g))}.`; };
+  const mais = () => { const v = din(null), c = catCampo(''), d = txt(''), para = escolhe(paraDe(g), [['', 'A classificar'], ...opPara()]); v.addEventListener('input', conta); partes.push({ v, c: c.i, d, para });
+    cx.append(h('div', { class: 'revisa' }, h('strong', {}, `Parte ${partes.length}`), h('div', { class: 'dois' }, campo('Valor (R$)', v), campo('O que é (opcional)', d)), c.no, campo('De quem é', para))); conta(); };
+  mais();
+  formulario('Dividir em partes', [h('p', {}, `${g.desc}, ${curta(g.data)}: ${reais(g.valor)}. Separe o que tem outro destino; o resto continua na compra original.`), cx, h('p', {}, h('button', { type: 'button', onclick: mais }, 'Mais uma parte')), res], () => {
+    const l = partes.filter((p) => p.v.value.trim()); if (!l.length) return 'Preencha o valor de uma parte.';
+    if (l.some((p) => !lerValor(p.v.value))) return 'Confira os valores. Exemplo: 45,90';
+    const regs = C.divide(g, l.map((p) => { const [dono, local] = p.para.value.split('|'); return { valor: lerValor(p.v.value), desc: p.d.value.trim() ? `${g.desc}: ${p.d.value.trim()}` : g.desc, cat: p.c.value.trim() || g.cat, dono: dono || 'aberto', local: dono === 'casal' ? local || null : undefined, suporta: dono === 'casal' ? g.suporta : undefined, sug: undefined, man: dono ? true : undefined }; }));
+    if (!regs) return 'A soma das partes precisa ser menor que o valor da compra.';
+    grava(...regs); avisa(`Compra dividida em ${regs.length} partes.`);
+  }, { rotulo: 'Dividir' });
+}
+/** Apagar uma parte devolve o valor à compra original; apagar a original leva as partes junto. */
+function apagaGasto(g) {
+  const mae = g.parte && S.dados.itens[g.parte], filhas = Object.entries(S.dados.itens).filter(([, x]) => x.k === 'gasto' && !x.x && x.parte === g.id);
+  if (mae && !mae.x) { grava({ id: g.id, k: 'gasto', x: true }, { ...mae, id: g.parte, valor: mae.valor + g.valor, ...(mae.quem === 'dois' ? { quem: null, vp1: undefined } : {}) }); avisa('A parte voltou para a compra original.'); return; }
+  if (filhas.length) { grava(...[g.id, ...filhas.map(([id]) => id)].map((id) => ({ id, k: 'gasto', x: true }))); avisa('Compra e partes apagadas.'); return; }
+  apaga(g.id);
+}
 function formGasto(g) {
-  const data = dt(g.data || C.hojeLocal()), valor = din(g.valor), desc = txt(g.desc), dono = escolhe(g.dono || donoPadrao(), opDonosGasto()), pontual = h('input', { type: 'checkbox', checked: !!g.pontual }), forma = txt(g.forma, { placeholder: 'cartão, Pix, dinheiro…' }), cat = catCampo(g.cat || ''), cc = camposCasal(g, dono, { quem: true, valor, padraoQuem: g.id ? '' : S.eu });
+  const data = dt(g.data || C.hojeLocal()), valor = din(g.valor), desc = txt(g.desc), dono = escolhe(g.dono || donoPadrao(), opDonosGasto()), pontual = h('input', { type: 'checkbox', checked: !!g.pontual }), forma = txt(g.forma, { placeholder: 'cartão, Pix, dinheiro…' }), cat = catCampo(g.cat || ''), cc = camposCasal(g, dono, { quem: true, valor, padraoQuem: g.id ? '' : S.eu }), ress = h('input', { type: 'checkbox', checked: !!g.ress }), ressNo = h('label', { class: 'marca' }, ress, 'Já foi ressarcido: a despesa é de um, o outro pagou e recebeu de volta'), veRess = () => { ressNo.hidden = !['p1', 'p2'].includes(dono.value); };
+  dono.addEventListener('change', veRess); veRess();
   desc.addEventListener('change', () => { if (!cat.i.value && desc.value) cat.i.value = sugerirCategoria(desc.value, lista(S.dados, 'gasto')); });
-  formulario(g.id ? 'Editar gasto' : 'Novo gasto', [h('div', { class: 'dois' }, campo('Valor (R$)', valor), campo('Data', data)), campo('Onde ou o quê', desc), campo('De quem é a despesa', dono), cc.no, cat.no, campo('Forma de pagamento (opcional)', forma), h('label', { class: 'marca' }, pontual, 'Compra pontual: não entra na média dos próximos meses')], () => {
+  const fg = formulario(g.id ? 'Editar gasto' : 'Novo gasto', [h('div', { class: 'dois' }, campo('Valor (R$)', valor), campo('Data', data)), campo('Onde ou o quê', desc), campo('De quem é a despesa', dono), cc.no, ressNo, cat.no, campo('Forma de pagamento (opcional)', forma), h('label', { class: 'marca' }, pontual, 'Compra pontual: não entra na média dos próximos meses'), g.id && h('p', {}, h('button', { type: 'button', onclick: () => { fg.close(); formDividir(g); } }, 'Dividir em partes')), g.id && (g.parte || g.tot !== undefined) && h('p', { class: 'peq leve' }, g.parte ? 'É parte de uma compra dividida. Se excluir, o valor volta para a original.' : `Compra dividida; o total era ${reais(g.tot)}. Se excluir, as partes saem junto.`)], () => {
     const v = lerValor(valor.value); if (!v) return 'Confira o valor. Exemplo: 45,90'; if (!C.dataValida(data.value)) return 'Escolha a data.'; if (data.value > C.hojeLocal()) return 'A data está no futuro. Lance no dia em que gastar.'; if (!desc.value.trim()) return 'Escreva onde ou o que foi.';
     const x = cc.ler(); if (x.erro) return x.erro;
-    grava({ ...g, ...x, k: 'gasto', pontual: pontual.checked || undefined, por: g.por || S.eu, man: dono.value === 'aberto' && !g.man ? undefined : true, data: data.value, valor: v, desc: desc.value.trim(), dono: dono.value, cat: cat.i.value.trim() || 'Outros', forma: forma.value.trim() }); avisa(g.id ? 'Gasto salvo.' : 'Gasto lançado.');
+    grava({ ...g, ...x, k: 'gasto', pontual: pontual.checked || undefined, ress: (ress.checked && !ressNo.hidden) || undefined, por: g.por || S.eu, man: dono.value === 'aberto' && !g.man ? undefined : true, data: data.value, valor: v, desc: desc.value.trim(), dono: dono.value, cat: cat.i.value.trim() || 'Outros', forma: forma.value.trim() }); avisa(g.id ? 'Gasto salvo.' : 'Gasto lançado.');
     const para = paraDe({ dono: dono.value, local: x.local }); if (g.id && para && para !== paraDe(g)) setTimeout(() => S && perguntaSimilares([{ ...g, desc: desc.value.trim() }], para, (ids) => { classifica([...ids].map((id) => [id, para])); avisa(`${ids.size} ${ids.size === 1 ? 'compra parecida classificada' : 'compras parecidas classificadas'}.`); }), 0);
-  }, { apagar: g.id && (() => apaga(g.id)) });
+  }, { apagar: g.id && (() => apagaGasto(g)) });
   if (!g.id) valor.focus();
 }
 function formConta(k, c) {
@@ -735,7 +762,7 @@ function abreLancar() {
       const t = await textoDoArquivo(f, { avisa: (m) => { est.textContent = m; }, pedirSenha: pedeSenhaPdf });
       if (!d.open || !S) return;
       const r = interpretar(t, { hoje }); d.close();
-      revisar(r.itens, r.itens.length > 1 ? 'Confira a fatura' : r.itens.length ? 'Confira antes de lançar' : 'Não achei valores', t);
+      revisar(r.itens, r.itens.length > 1 ? (r.tipo === 'extrato' ? 'Confira o extrato' : 'Confira a fatura') : r.itens.length ? 'Confira antes de lançar' : 'Não achei valores', t);
     } catch (e) { est.textContent = e?.message === 'formato' ? 'Esse formato não é lido. Use foto, PDF, texto, CSV, OFX ou XML.' : 'Não consegui ler esse arquivo. Você pode lançar digitando.'; arq.value = ''; }
   } });
   const d = dialogo('Lançar', h('div', {}, h('p', {}, h('button', { class: 'forte', larg: '100%', onclick: () => { d.close(); formGasto({}); } }, 'Digitar um gasto')),
@@ -757,19 +784,21 @@ function colarLista() {
   }, { rotulo: 'Continuar' });
 }
 function revisar(itens, titulo, texto, erros = []) {
-  const jaTem = lista(S.dados, 'gasto'), hoje = C.hojeLocal(), donoG = escolhe(itens.length > 1 ? 'aberto' : donoPadrao(), opDonosGasto()), regras = new Map(lista(S.dados, 'regra').map((x) => [x.loja, x.para])), nomeP2 = C.config(S.dados).nomes.p2.toLowerCase(), forma = txt('', { placeholder: 'cartão, Pix…' }), usados = new Set(), ini = C.cicloDe(C.config(S.dados).inicios[S.eu], hoje).ini;
+  const jaTem = lista(S.dados, 'gasto'), hoje = C.hojeLocal(), donoG = escolhe(itens.length > 1 ? 'aberto' : donoPadrao(), opDonosGasto()), regras = new Map(lista(S.dados, 'regra').map((x) => [x.loja, x.para])), nomeP2 = C.config(S.dados).nomes.p2.toLowerCase(), forma = txt(itens.some((i) => i.conta) ? 'Conta' : '', { placeholder: 'cartão, Pix…' }), ini = C.cicloDe(C.config(S.dados).inicios[S.eu], hoje).ini;
   const antigas = itens.filter((i) => i.data < ini).length, passa = dt(''), locOps = C.LOCAIS.map((l) => [l, nomeLocal(l)]), localG = escolhe('', [['', 'Escolha'], ...locOps]), quemG = escolhe(itens.some((i) => i.portador) ? '' : S.eu, [['', itens.some((i) => i.portador) ? 'O dono de cada cartão' : 'Ainda não sei'], ['p1', nomeDono('p1')], ['p2', nomeDono('p2')]]);
-  const linhas = itens.map((i) => {
-    const rep = jaTem.find((g) => !usados.has(g) && C.mesmaCompra(g, { ...i, desc: i.desc })); if (rep) usados.add(rep);
+  const daConta = itens.some((i) => i.conta), nomes = Object.values(C.config(S.dados).nomes).map((x) => x.toLowerCase().split(' ')[0]), proprio = (i) => i.conta && nomes.some((x) => x.length > 2 && i.desc.toLowerCase().split(/\s+/).includes(x));
+  const vistos = C.cruza(jaTem, itens);
+  const linhas = itens.map((i, n) => {
+    const visto = vistos.get(n), rep = visto?.certeza, duv = visto && !rep ? visto.g : null, motivo = proprio(i) ? 'Transferência entre vocês ou entre contas da mesma pessoa.' : i.motivo;
     const fixa = !rep && itens.length > 1 && (C.pareceFixa(S.dados, i) || (/^iof trans/i.test(i.desc) && itens.map((x) => Math.abs(Math.round(x.valor * 0.035) - i.valor) <= 1 && C.pareceFixa(S.dados, x)).find(Boolean))), [rDono, rLocal] = (regras.get(C.chaveLoja(i.desc)) || '').split('|');
-    const m = h('input', { type: 'checkbox', checked: i.marcar && !rep && !fixa }), desc = txt(i.desc), valor = din(i.valor), data = dt(i.data), dono = escolhe(rDono || '', [['', 'Como acima'], ...opDonosGasto()]), cat = catCampo(i.cat || sugerirCategoria(i.desc, jaTem)), local = escolhe(rLocal || '', [['', 'Como acima'], ...locOps]), portador = i.portador ? (i.portador.toLowerCase().includes(nomeP2) ? 'p2' : 'p1') : undefined;
-    return { m, portador, veio: `${rDono || ''}|${rLocal || ''}`, desc, valor, data, dono, local, cat: cat.i, no: h('div', { class: 'revisa' }, h('label', { class: 'marca' }, m, h('span', {}, h('strong', {}, `${i.desc}: ${reais(i.valor)}`), rep && h('small', { class: 'erro' }, ' Parece já lançado.'), fixa && h('small', { class: 'erro' }, ` Parece a conta fixa “${fixa.desc}”.`), rDono && h('small', { class: 'leve' }, ` ${rotuloPara(regras.get(C.chaveLoja(i.desc)))}, como da outra vez.`), i.data < ini && h('small', { class: 'leve' }, ` ${curta(i.data)}, antes do ciclo atual.`))), h('details', { open: itens.length === 1 }, h('summary', {}, `${curta(i.data)} · ajustar`), h('br'), h('div', { class: 'dois' }, campo('Valor (R$)', valor), campo('Data', data)), campo('Descrição', desc), cat.no, campo('De quem é', dono), campo('Local, se for do casal', local))) };
+    const m = h('input', { type: 'checkbox', checked: i.marcar && !visto && !fixa && !motivo }), desc = txt(i.desc), valor = din(i.valor), data = dt(i.data), dono = escolhe(rDono || '', [['', 'Como acima'], ...opDonosGasto()]), cat = catCampo(i.cat || sugerirCategoria(i.desc, jaTem)), local = escolhe(rLocal || '', [['', 'Como acima'], ...locOps]), portador = i.portador ? (i.portador.toLowerCase().includes(nomeP2) ? 'p2' : 'p1') : i.conta ? S.eu : undefined;
+    return { m, i, portador, veio: `${rDono || ''}|${rLocal || ''}`, desc, valor, data, dono, local, cat: cat.i, no: h('div', { class: 'revisa' }, h('label', { class: 'marca' }, m, h('span', {}, h('strong', {}, `${i.desc}: ${reais(i.valor)}`), rep && h('small', { class: 'erro' }, ' Já lançado.'), duv && h('small', { class: 'erro' }, ` Pode ser a mesma compra já lançada em ${curta(duv.orig || duv.data)}: ${duv.desc}${duv.forma ? `, ${duv.forma}` : ''}. Marque só se for outra.`), motivo && !visto && h('small', { class: 'leve' }, ` ${motivo}`), fixa && h('small', { class: 'erro' }, ` Parece a conta fixa “${fixa.desc}”.`), rDono && h('small', { class: 'leve' }, ` ${rotuloPara(regras.get(C.chaveLoja(i.desc)))}, como da outra vez.`), i.data < ini && h('small', { class: 'leve' }, ` ${curta(i.data)}, antes do ciclo atual.`))), h('details', { open: itens.length === 1 }, h('summary', {}, `${curta(i.data)} · ajustar`), h('br'), h('div', { class: 'dois' }, campo('Valor (R$)', valor), campo('Data', data)), campo('Descrição', desc), cat.no, campo('De quem é', dono), campo('Local, se for do casal', local))) };
   });
   if (!linhas.length) { const d = dialogo(titulo, h('div', {}, h('p', {}, 'O documento foi lido, mas nenhum valor ficou claro. Lance digitando.'), texto && h('details', {}, h('summary', {}, 'Ver o texto lido'), h('p', { class: 'peq' }, texto.slice(0, 3000))), h('div', { class: 'fim' }, h('button', { onclick: () => d.close() }, 'Fechar'), h('button', { class: 'forte', onclick: () => { d.close(); formGasto({}); } }, 'Digitar')))); return; }
-  formulario(titulo, [h('p', {}, itens.length === 1 ? 'Li este valor. Corrija se preciso.' : `Li ${itens.length} linhas. Desmarque o que não for gasto do dia a dia, como contas fixas, para não contar em dobro.`), erros.length > 0 && h('p', { class: 'erro' }, `${erros.length} linha(s) não reconhecida(s): ${erros.map((e) => e.linha).join(', ')}.`),
+  formulario(titulo, [h('p', {}, itens.length === 1 ? 'Li este valor. Corrija se preciso.' : `Li ${itens.length} linhas. Desmarque o que não for gasto do dia a dia, como contas fixas, para não contar em dobro.`), itens.length > 1 && vistos.size > 0 && h('p', {}, h('strong', {}, 'Período já lançado em parte. '), (() => { const c = [...vistos.values()].filter((v) => v.certeza).length, d = vistos.size - c; return `${c === itens.length ? 'Todas as linhas já estão no painel. ' : c ? `${c} ${c === 1 ? 'linha já está' : 'linhas já estão'} no painel e ${c === 1 ? 'veio desmarcada' : 'vieram desmarcadas'}. ` : ''}${d ? `${d} ${d === 1 ? 'pode ser repetida: confira o aviso nela' : 'podem ser repetidas: confira o aviso em cada uma'}.` : ''}`; })()), erros.length > 0 && h('p', { class: 'erro' }, `${erros.length} linha(s) não reconhecida(s): ${erros.map((e) => e.linha).join(', ')}.`),
     campo('De quem são', donoG), h('div', { class: 'dois' }, campo('Local, se for do casal', localG), campo('Quem pagou', quemG)), campo('Forma de pagamento (opcional)', forma), antigas > 0 && [campo(`${antigas} ${antigas === 1 ? 'compra é' : 'compras são'} de antes de ${curta(ini)}. Para contar no ciclo atual (parcelas, por exemplo), escolha a data`, passa), h('p', { class: 'peq leve' }, 'Sem escolher, elas ficam na data original e não pesam no limite de agora.')], linhas.map((l) => l.no)], () => {
     const novos = [];
-    for (const l of linhas) { if (!l.m.checked) continue; const v = lerValor(l.valor.value); if (!v || !C.dataValida(l.data.value) || !l.desc.value.trim()) return `Confira a linha “${l.desc.value || 'sem descrição'}”.`; if (l.data.value > hoje) return `A data de “${l.desc.value}” está no futuro.`; if (passa.value > hoje) return 'A data escolhida para as compras antigas está no futuro.'; const dn = l.dono.value || donoG.value, lc = l.local.value || localG.value; if (dn === 'casal' && temLocais() && !lc) return `Escolha o local de “${l.desc.value}”, que é despesa do casal.`; novos.push({ ...(dn === 'casal' ? { local: lc || null } : {}), quem: quemG.value || l.portador || null, portador: l.portador, por: S.eu, man: dn !== 'aberto' && (itens.length === 1 || (l.dono.value && `${l.dono.value}|${l.local.value}` !== l.veio)) ? true : undefined, cartao: itens.length > 1 || undefined, k: 'gasto', data: passa.value && l.data.value < ini ? passa.value : l.data.value, valor: v, desc: l.desc.value.trim(), dono: dn, cat: l.cat.value.trim() || 'Outros', forma: forma.value.trim() }); }
+    for (const l of linhas) { if (!l.m.checked) continue; const v = lerValor(l.valor.value); if (!v || !C.dataValida(l.data.value) || !l.desc.value.trim()) return `Confira a linha “${l.desc.value || 'sem descrição'}”.`; if (l.data.value > hoje) return `A data de “${l.desc.value}” está no futuro.`; if (passa.value > hoje) return 'A data escolhida para as compras antigas está no futuro.'; const dn = l.dono.value || donoG.value, lc = l.local.value || localG.value; if (dn === 'casal' && temLocais() && !lc) return `Escolha o local de “${l.desc.value}”, que é despesa do casal.`; novos.push({ ...(dn === 'casal' ? { local: lc || null } : {}), quem: quemG.value || l.portador || null, portador: l.portador, por: S.eu, man: dn !== 'aberto' && (itens.length === 1 || (l.dono.value && `${l.dono.value}|${l.local.value}` !== l.veio)) ? true : undefined, cartao: itens.length > 1 || undefined, conta: l.i.conta, k: 'gasto', data: passa.value && l.data.value < ini ? passa.value : l.data.value, orig: passa.value && l.data.value < ini ? l.data.value : undefined, valor: v, desc: l.desc.value.trim(), dono: dn, cat: l.cat.value.trim() || 'Outros', forma: forma.value.trim() }); }
     if (!novos.length) return 'Marque pelo menos uma linha.'; grava(...novos); avisa(`${novos.length} ${novos.length === 1 ? 'gasto lançado' : 'gastos lançados'}.`);
   }, { rotulo: 'Lançar marcados' });
 }
@@ -849,8 +878,8 @@ const contaArquivo = (novo) => { const ids = Object.keys(novo), sub = ids.filter
 function importar(pronto) {
   let novo = pronto || null; const res = h('p', {}, novo ? contaArquivo(novo) : null), a = h('input', { type: 'file', accept: '.json,application/json' });
   a.addEventListener('change', async () => { novo = null; try { novo = lerArquivoDados(await a.files[0].text()); res.textContent = contaArquivo(novo); } catch { res.textContent = 'Esse arquivo não é de dados do painel.'; } });
-  formulario('Importar dados', [pronto ? h('p', {}, 'Este arquivo foi preparado para o painel. Ele não é uma nota: traz vários registros de uma vez.') : campo('Arquivo preparado para o painel', a), res], () => { if (!novo) return 'Escolha um arquivo válido.'; const n = incorpora(novo);
-    avisa(`Dados importados.${n ? ` ${n} compra(s) já lançada(s) não foram repetidas.` : ''}`); }, { rotulo: 'Importar' });
+  formulario('Importar dados', [pronto ? h('p', {}, 'Este arquivo foi preparado para o painel. Ele não é uma nota: traz vários registros de uma vez.') : campo('Arquivo preparado para o painel', a), res], () => { if (!novo) return 'Escolha um arquivo válido.'; const p = incorpora(novo), n = p.repetidas.length, d = p.duvidas.length;
+    avisa(`Dados importados.${n ? ` ${n} compra(s) já lançada(s) não foram repetidas.` : ''}${d ? ` ${d} pode(m) ser repetida(s) e ficaram de fora: ${p.duvidas.slice(0, 3).map(([, r]) => `${curta(r.data)}, ${r.desc}`).join('; ')}${d > 3 ? '…' : ''}. Se for outra compra, lance em Lançar.` : ''}`, d ? 15000 : undefined); }, { rotulo: 'Importar' });
 }
 function exportarAberto() {
   formulario('Baixar cópia aberta', [h('p', {}, 'Este arquivo sai sem criptografia: quem o tiver lê tudo. Serve para conferência ou para montar planilhas. Não o deixe em pasta compartilhada.')], () => { const alheio = (r) => { const d = reservadoDe(r); return d && d !== S.eu; }, somas = lista(S.dados, 'somadesc').filter((r) => alheio(r)).map((r) => r.lista);

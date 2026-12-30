@@ -1,6 +1,6 @@
 // Leitura de notas, faturas e contas, feita inteiramente dentro do aparelho.
 // Nenhum documento é enviado para a internet. O resultado é sempre uma sugestão, para a pessoa conferir.
-import { lerValor, dataValida, somaDias } from './calc.js?v=10';
+import { lerValor, dataValida, somaDias } from './calc.js?v=11';
 
 const MESES = { jan: 1, fev: 2, mar: 3, abr: 4, mai: 5, jun: 6, jul: 7, ago: 8, set: 9, out: 10, nov: 11, dez: 12 };
 const VALOR = String.raw`(?:[-−–](?=\d|R\$))?(?:R\$\s*[-−–]?)?(?:\d{1,3}(?:\.\d{3})+|\d+),\d{2}[-−–]?`; // sinal só vale colado ao valor
@@ -22,7 +22,7 @@ function dataDe(d, m, a, hoje) {
   return dataValida(iso) && iso >= '2000' && +iso.slice(0, 4) <= +hoje.slice(0, 4) + 1 ? iso : null;
 }
 
-const NAO_E_COMPRA = /pagamento (recebido|efetuado|em|da fatura|de fatura|on ?line)|pagto|obrigad|saldo (anterior|da fatura|financiado|total|do dia)|total (da|desta|de|a)|limite|valor total|^pagamento$|^encargos|^anuidade|\bjuros\b|^multa( |$)|credito rotativo|^iof (rotativo|de financ|financ|atraso|adicional)|parcelamento (de|da) fatura|^saldo|^total|subtotal/;
+const NAO_E_COMPRA = /^fatura |pagamento (recebido|efetuado|em|da fatura|de fatura|on ?line)|pagto|obrigad|saldo (anterior|da fatura|financiado|total|do dia)|total (da|desta|de|a)|limite|valor total|^pagamento$|^encargos|^anuidade|\bjuros\b|^multa( |$)|credito rotativo|^iof (rotativo|de financ|financ|atraso|adicional)|parcelamento (de|da) fatura|^saldo|^total|subtotal/;
 
 /** Fatura exportada em planilha: "dd/mm/aaaa;hh:mm;loja;R$ 1,00;portador;…" ou "aaaa-mm-dd;loja .CIDADE UF;"1,00";categoria;final". */
 function linhaDeCartao(l) {
@@ -36,6 +36,16 @@ function linhaDeCartao(l) {
   return { data, desc, valor, portador, marcar: !NAO_E_COMPRA.test(semAcento(desc)) };
 }
 
+/** Extrato de conta com hora, tipo e origem ou destino: 'aaaa-mm-dd,hh:mm,"Pix enviado","FULANO","−R$ 10,00","Com saldo"'.
+ *  O motivo diz por que uma linha não vem marcada: é dinheiro que muda de lugar, não gasto. */
+function linhaDeConta(l) {
+  const m = /^(\d{4}-\d{2}-\d{2}),\d{2}:\d{2},"?([^",]*)"?,"?([^"]*?)"?,"([+\-−–])R\$ ?([\d.]*\d,\d{2})"/.exec(l); if (!m || !dataValida(m[1])) return null;
+  const tipo = semAcento(m[2]), desc = m[3].replace(/\s+Bra$/, '').replace(/\s+/g, ' ').trim(), sai = m[4] !== '+', v = lerValor(m[5]); if (!v) return null;
+  const motivo = /cofrinho|guardado|resgatado/.test(`${tipo} ${semAcento(desc)}`) ? 'Dinheiro guardado ou resgatado: não é gasto.' : /^fatura /i.test(desc) ? 'Pagamento de fatura: as compras dela já contam uma a uma.'
+    : /^pagamento/.test(tipo) && /\bbanco\b|unicred|sicredi|sicoob|nubank|itau|bradesco|santander|caixa econ/i.test(desc) ? 'Pagamento a banco: pode ser fatura ou dívida já lançada.' : !sai ? 'Entrada de dinheiro.' : null;
+  return { data: m[1], desc: desc || m[2], valor: sai ? v : -v, conta: true, motivo, marcar: sai && !motivo };
+}
+
 export function interpretar(texto, { hoje }) {
   if (/<STMTTRN>/i.test(texto)) return { tipo: 'extrato', itens: lerOfx(texto) };
   if (/<(nfeProc|NFe|infNFe)[\s>]/.test(texto)) { const n = lerNfe(texto); if (n) return { tipo: 'nota', itens: [n] }; }
@@ -43,6 +53,7 @@ export function interpretar(texto, { hoje }) {
   const re = new RegExp(`^${DATA}\\s+(.+?)\\s+(${VALOR})$`, 'i');
   const compras = [];
   for (const l of linhas) {
+    const conta = linhaDeConta(l); if (conta) { compras.push(conta); continue; }
     const cartao = linhaDeCartao(l);
     if (cartao) { if (cartao.valor) compras.push(cartao); continue; }
     const csv = /^"?(\d{4}-\d{2}-\d{2})"?[,;]"?(.+?)"?[,;]"?(-?\d+(?:\.\d{1,2})?)"?$/.exec(l); // planilha exportada do banco
@@ -58,7 +69,10 @@ export function interpretar(texto, { hoje }) {
     if (!data || !valor || !/[a-zA-ZÀ-ú]{2}/.test(desc)) continue;
     compras.push({ data, desc, valor, marcar: !NAO_E_COMPRA.test(semAcento(desc)) });
   }
-  if (compras.length >= 2 || (compras.length === 1 && linhas.length <= 3)) return { tipo: 'fatura', itens: compras };
+  if (compras.length >= 2 || (compras.length === 1 && linhas.length <= 3)) {
+    for (const c of compras) if (c.conta && c.valor < 0 && !/cofrinho/i.test(c.motivo) && compras.some((x) => x.marcar && x.desc === c.desc)) c.motivo = 'Parece devolução de uma compra deste extrato: marque para abater.';
+    return { tipo: compras.some((c) => c.conta) ? 'extrato' : 'fatura', itens: compras };
+  }
   const nota = lerNota(linhas, hoje);
   if (nota) return { tipo: 'nota', itens: [nota] };
   return { tipo: 'nada', itens: compras };
