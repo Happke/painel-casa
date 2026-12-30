@@ -273,3 +273,11 @@ test('regra pelo titular do cartão, e local que faltava em despesa já do casal
   const itens = { a: g(), b: g({ portador: 'p2' }), c: g({ dono: 'casal', local: null }), d: g({ dono: 'casal', local: 'l1' }), e: g({ portador: undefined }) };
   assert.deepEqual(C.corrigidas(itens, l).map((x) => [x.id, x.novo.dono, x.novo.local, x.novo.quem]), [['a', 'casal', 'l2', 'p1'], ['b', 'p2', undefined, 'p2'], ['c', undefined, 'l2', undefined]]);
 });
+test('previsão dada pela pessoa não vira média, e compra confirmada como outra entra direto', () => {
+  const g = (x) => ({ k: 'gasto', dono: 'p1', valor: 1000, data: '2026-10-05', desc: 'PIX FULANA', cat: 'Família', ...x });
+  const itens = { config: { k: 'config', inicios: { p1: 1, p2: 1, nos: 1 }, inicio: '2026-12-01', historico: '2026-10-01' }, m: { k: 'media', dono: 'p1', cat: 'Família', valor: 20000, meses: 1, fixo: true }, a: g(), b: g({ data: '2026-11-05', valor: 90000 }) };
+  const media = (x) => C.calcular({ itens: x }, { visao: 'p1', dataRef: '2026-12-10', hoje: '2026-12-10' }).totais.media;
+  assert.equal(media(itens), 20000); assert.equal(media({ ...itens, m: { ...itens.m, fixo: undefined } }), 37000);
+  assert.equal(C.planejaEntrada({ itens }, { z: g({ desc: 'PIX FULANA SA' }) }, true).novos.length, 0);
+  assert.equal(C.planejaEntrada({ itens }, { z: g({ desc: 'PIX FULANA SA', outra: true }) }, true).novos.length, 1);
+});
