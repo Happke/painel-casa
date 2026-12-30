@@ -1,8 +1,8 @@
-import * as C from './calc.js?v=32';
-import * as K from './cofre.js?v=32';
-import * as R from './reserva.js?v=32';
-import { origem, lerNuvem, gravarNuvem, codigoDe, linkPessoal } from './nuvem.js?v=32';
-import { interpretar, sugerirCategoria, textoDoArquivo } from './leitura.js?v=32';
+import * as C from './calc.js?v=33';
+import * as K from './cofre.js?v=33';
+import * as R from './reserva.js?v=33';
+import { origem, lerNuvem, gravarNuvem, codigoDe, linkPessoal } from './nuvem.js?v=33';
+import { interpretar, sugerirCategoria, textoDoArquivo } from './leitura.js?v=33';
 
 const { reais, lerValor, lista } = C;
 const TRANCA_MIN = 15;
@@ -673,10 +673,10 @@ const idDoDia = (data) => `dia_${T.visao === 'nos' ? S.eu : T.visao}_${data}`, d
 function fechaDia(data) { grava({ id: idDoDia(data), k: 'dia', dono: T.visao === 'nos' ? S.eu : T.visao, data }); }
 /** Dias passados sem nenhum lançamento: diz quais são e deixa resolver ali mesmo. */
 function listaFalta(dias, mediaDia) {
-  const quem = T.visao === 'nos' ? S.eu : T.visao, um = dias.length === 1, depois = (d) => dias.length <= 3 && lista(S.dados, 'gasto').some((g) => g.cartao && g.portador === quem && g.data > d);
+  const quem = T.visao === 'nos' ? S.eu : T.visao, um = dias.length === 1;
   const semExtrato = (d) => C.extratosQueFaltam(C.config(S.dados), quem, d);
   const linha = (d) => h('div', { class: 'faltadia' }, h('strong', {}, longa(d)), diaFechado(d) ? h('small', { class: 'leve' }, `Falta só ${nomeDono(quem === 'p1' ? 'p2' : 'p1')} dizer se gastou.`) : [
-    semExtrato(d).length > 0 ? h('small', { class: 'leve' }, `Ainda sem extrato desta data: ${semExtrato(d).join(', ')}.`) : depois(d) && h('small', { class: 'leve' }, 'Já há compras lançadas depois desta data e nenhuma nela. Provavelmente não houve gasto.'),
+    semExtrato(d).length > 0 ? h('small', { class: 'leve' }, `Ainda sem extrato desta data: ${semExtrato(d).join(', ')}.`) : null,
     h('div', { class: 'linha' }, h('button', { onclick: () => { fechaDia(d); avisa(`${curta(d)}: dia sem gasto. Para desfazer, toque no dia, no calendário.`); } }, 'Não gastei nada'), h('button', { onclick: () => formGasto({ data: d }) }, 'Lançar gasto'))]);
   return h('div', { class: 'faltam' }, h('p', { class: 'peq' }, um ? `Em ${curta(dias[0])} não há nenhum gasto lançado. Enquanto isso, esse dia conta pela média, ${reais(mediaDia)}.` : `Há ${dias.length} dias já passados sem nenhum gasto lançado. Enquanto isso, cada um conta pela média, ${reais(mediaDia)}.`),
     dias.slice(0, 2).map(linha), dias.length > 2 && h('details', {}, h('summary', {}, dias.length === 3 ? 'Ver o outro dia' : `Ver os outros ${dias.length - 2} dias`), dias.slice(2).map(linha)));
