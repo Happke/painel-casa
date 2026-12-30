@@ -1,8 +1,8 @@
-import * as C from './calc.js?v=30';
-import * as K from './cofre.js?v=30';
-import * as R from './reserva.js?v=30';
-import { origem, lerNuvem, gravarNuvem, codigoDe, linkPessoal } from './nuvem.js?v=30';
-import { interpretar, sugerirCategoria, textoDoArquivo } from './leitura.js?v=30';
+import * as C from './calc.js?v=31';
+import * as K from './cofre.js?v=31';
+import * as R from './reserva.js?v=31';
+import { origem, lerNuvem, gravarNuvem, codigoDe, linkPessoal } from './nuvem.js?v=31';
+import { interpretar, sugerirCategoria, textoDoArquivo } from './leitura.js?v=31';
 
 const { reais, lerValor, lista } = C;
 const TRANCA_MIN = 15;
@@ -467,7 +467,7 @@ function telaPainel(R, cfg) {
   const ab = lista(S.dados, 'gasto').filter((g) => g.dono === 'aberto'), abC = ab.filter((g) => g.data >= R.ciclo.ini && g.data <= R.ciclo.fim), som = (l) => reais(l.reduce((a, g) => a + g.valor, 0));
   const pend = ab.length > 0 && h('section', { class: 'folha' }, h('h2', {}, `${ab.length} ${ab.length === 1 ? 'compra' : 'compras'} a classificar: ${som(ab)}`), h('p', {}, `Falta dizer se são individuais ou do casal: ${som(abC)} neste ciclo e ${som(ab.filter((g) => g.data < R.ciclo.ini))} em ciclos anteriores, que formam a média. Todas já pesam no limite, nas metas e no calendário. Por enquanto contam para o dono do cartão ou da conta; ao classificar, passam para o lugar certo. `, T.visao !== 'nos' && `Nas contas de ${nomeDono(T.visao)} entram ${som(abC.filter((g) => C.donoNaConta(g) === T.visao))} deste ciclo.`), h('button', { class: 'forte', onclick: () => vaiPara('classificar') }, 'Classificar compras'));
   if (vazio) return [folhaCaixa(), pend, h('section', { class: 'folha' }, h('h2', {}, 'Ainda sem dados'), h('p', {}, `Nada foi lançado para ${T.visao === 'nos' ? 'o casal' : nomeDono(T.visao)}. As receitas e contas entram em Contas; os gastos do dia, em Lançar.`), h('button', { class: 'forte', onclick: () => vaiPara('contas') }, 'Cadastrar receitas e contas'))];
-  const falta = R.calendario.filter((d) => d.atrasadoLancar).length;
+  const falta = R.calendario.filter((d) => d.atrasadoLancar).map((d) => d.data);
   const limite = Math.max(0, t.limiteHoje), acabou = t.diasAbertos === 0;
   const topo = h('section', { class: 'folha' },
     h('div', { class: 'meta' }, h('div', {}, h('div', { class: 'leve' }, acabou ? 'Gasto variável do ciclo' : 'Limite por dia para caber no ciclo (orçamento)'), h('div', { class: 'grande num' }, reais(acabou ? t.real : limite)), noCiclo && t.gastoHoje !== 0 && h('div', {}, `Hoje: ${reais(t.gastoHoje)}. ${t.gastoHoje > limite ? `Passou ${reais(t.gastoHoje - limite)}.` : `Ainda cabem ${reais(limite - t.gastoHoje)}.`}`), !acabou && t.limiteHoje < 0 && h('div', { class: 'erro peq' }, `O gasto já passou ${reais(t.real - t.disponivelF)} do que cabia no ciclo.`)),
@@ -476,7 +476,7 @@ function telaPainel(R, cfg) {
       ? (t.saldo < 0 ? `O ciclo fechou ${reais(-t.saldo)} acima do que cabia.` : `O ciclo fechou com sobra de ${reais(t.saldo)}.`)
       : t.saldo < 0 ? `Se os gastos seguirem a média, faltam ${reais(-t.saldo)} até ${curta(R.ciclo.fim)}.` : `Se os gastos seguirem a média, sobram ${reais(t.saldo)} em ${curta(R.ciclo.fim)}.`),
     foraDaConta(),
-    noCiclo && falta > 0 && h('p', { class: 'peq' }, h('br'), `${falta === 1 ? 'Falta 1 dia já passado' : `Faltam ${falta} dias já passados`} para lançar. Até lá, ${falta === 1 ? 'ele conta' : 'eles contam'} como previsão.`, T.visao === 'nos' && C.pessoasAtivas(S.dados).length > 1 && ' No conjunto, o dia só fica com a cor forte quando os dois lançam ou marcam “dia sem gasto”.'),
+    noCiclo && falta.length > 0 && listaFalta(falta, t.mediaDia),
     T.filtro !== 'tudo' && h('p', { class: 'peq leve' }, h('br'), t.media ? 'Com este filtro, o limite é a parte que cabe a essas despesas, na proporção da média.' : 'Ainda não há médias para repartir o limite; este é o limite de todas as despesas.'));
   const cal = h('section', { class: 'folha' }, h('h2', {}, 'Dia a dia do ciclo'), h('div', { class: 'cal' }, ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'].map((d) => h('div', { class: 'sem' }, d)),
     Array.from({ length: C.diaSemana(R.ciclo.ini) }, () => h('span')), R.calendario.map((d) => {
@@ -669,15 +669,26 @@ function camposQuem(r, valor, padrao = '') {
   } };
 }
 
+const idDoDia = (data) => `dia_${T.visao === 'nos' ? S.eu : T.visao}_${data}`, diaFechado = (data) => { const r = S.dados.itens[idDoDia(data)]; return !!r && !r.x; };
+function fechaDia(data) { grava({ id: idDoDia(data), k: 'dia', dono: T.visao === 'nos' ? S.eu : T.visao, data }); }
+/** Dias passados sem nenhum lançamento: diz quais são e deixa resolver ali mesmo. */
+function listaFalta(dias, mediaDia) {
+  const quem = T.visao === 'nos' ? S.eu : T.visao, um = dias.length === 1, depois = (d) => dias.length <= 3 && lista(S.dados, 'gasto').some((g) => g.cartao && g.portador === quem && g.data > d);
+  const linha = (d) => h('div', { class: 'faltadia' }, h('strong', {}, longa(d)), diaFechado(d) ? h('small', { class: 'leve' }, `Falta só ${nomeDono(quem === 'p1' ? 'p2' : 'p1')} dizer se gastou.`) : [
+    depois(d) && h('small', { class: 'leve' }, 'Já há compras lançadas depois desta data e nenhuma nela. Provavelmente não houve gasto.'),
+    h('div', { class: 'linha' }, h('button', { onclick: () => { fechaDia(d); avisa(`${curta(d)}: dia sem gasto. Para desfazer, toque no dia, no calendário.`); } }, 'Não gastei nada'), h('button', { onclick: () => formGasto({ data: d }) }, 'Lançar gasto'))]);
+  return h('div', { class: 'faltam' }, h('p', { class: 'peq' }, um ? `Em ${curta(dias[0])} não há nenhum gasto lançado. Enquanto isso, esse dia conta pela média, ${reais(mediaDia)}.` : `Há ${dias.length} dias já passados sem nenhum gasto lançado. Enquanto isso, cada um conta pela média, ${reais(mediaDia)}.`),
+    dias.slice(0, 2).map(linha), dias.length > 2 && h('details', {}, h('summary', {}, dias.length === 3 ? 'Ver o outro dia' : `Ver os outros ${dias.length - 2} dias`), dias.slice(2).map(linha)));
+}
 function abreDia(data) {
   const hoje = C.hojeLocal(), R = C.calcular(S.dados, { visao: T.visao, dataRef: data, filtro: T.filtro, hoje }), d = R.calendario.find((x) => x.data === data);
-  const eu = T.visao === 'nos' ? S.eu : T.visao, idDia = `dia_${eu}_${data}`, fechado = S.dados.itens[idDia] && !S.dados.itens[idDia].x;
+  const fechado = diaFechado(data);
   const gs = R.gastos.filter((g) => g.data === data);
   const dlg = dialogo(longa(data), h('div', {}, h('p', {}, d.concretizado ? `Gasto: ${reais(d.gasto)}. ` : `Previsão: ${reais(d.previsto)}${d.gasto ? `, com ${reais(d.gasto)} já lançados` : ''}. `, `Limite do dia: ${reais(Math.max(0, d.limite))}. `, h('strong', {}, `${SINAL[d.cor][0]} ${SINAL[d.cor][1]}`)),
     gs.map((g) => h('button', { class: `item borda${corDe(g.item)}`, onclick: () => { dlg.close(); formGasto(comId(g.item)); } }, h('span', {}, g.item.desc, sinalDe(g.item), h('small', {}, `${g.item.cat} · ${selo(g.item, g.reg)}`)), h('span', { class: 'num' }, reais(g.parte)))),
     d.contas.length > 0 && h('p', { class: 'grupo' }, 'Contas fixas do dia'), d.contas.map((f) => h('div', { class: 'item' }, h('span', {}, f.item.desc, h('small', {}, f.real !== null ? 'paga' : 'prevista')), h('span', { class: 'num' }, reais(f.parte)))),
     h('div', { class: 'fim' }, h('button', { onclick: () => dlg.close() }, 'Fechar'),
-      data <= hoje && (fechado || !d.concretizado) && h('button', { onclick: () => { dlg.close(); if (fechado) apaga(idDia); else grava({ id: idDia, k: 'dia', dono: eu, data }); } }, fechado ? 'Reabrir o dia' : gs.length ? 'Fechar o dia' : 'Dia sem gasto'),
+      data <= hoje && (fechado || !d.concretizado) && h('button', { onclick: () => { dlg.close(); if (fechado) apaga(idDoDia(data)); else fechaDia(data); } }, fechado ? 'Reabrir o dia' : gs.length ? 'Fechar o dia' : 'Dia sem gasto'),
       h('button', { class: 'forte', onclick: () => { dlg.close(); formGasto({ data }); } }, 'Lançar gasto'))));
 }
 
