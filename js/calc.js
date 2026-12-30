@@ -348,6 +348,27 @@ export function lerLista(texto, { dono, ciclo, hoje, catPadrao = 'Outros', forma
 }
 /** Nome da loja reduzido às primeiras letras, para juntar "IFD*LOJA X LA" e "IFD*LOJA X LANCH". */
 export const chaveLoja = (desc) => { const t = String(desc).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase(), l = t.replace(/[^a-z]/g, '').slice(0, 18); return l || t.trim(); };
+/** Regra por nome de loja: `nomes` são começos de palavra ("=xx" pede o nome inteiro) e `exceto`, os que não entram. Ela só sugere: a compra continua a classificar. */
+export function regraDeNome(regras, desc) {
+  const t = ` ${String(desc).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()}`, tem = (l) => (l || []).some((n) => (n[0] === '=' ? t === ` ${n.slice(1)}` : t.includes(` ${n}`)));
+  return regras.find((r) => Array.isArray(r.nomes) && tem(r.nomes) && !tem(r.exceto)) || null;
+}
+/** Para quem sugerir. "titular" é a pessoa do cartão ou da conta. */
+export function sugestaoDe(g, regras) { const r = regraDeNome(regras, g.desc); return r ? (r.para === 'titular' ? g.portador || g.por || '' : r.para) : g.sug || ''; }
+/** Recomeço único da classificação: compras de cartão ou conta classificadas até `ate` voltam a "a classificar", com as sugestões; as de `firmes` ficam como a pessoa explicou.
+ *  A mudança sai datada de `ate + 1`, para nunca vencer uma escolha posterior feita em outro aparelho. Também esquece as escolhas de loja aprendidas até ali. */
+export function recomeco(dados, { ate, firmes = {} }) {
+  const nomes = Object.values(dados.itens).filter((r) => r.k === 'regra' && !r.x && r.nomes), compras = [], regras = [];
+  for (const [id, g] of Object.entries(dados.itens)) {
+    if (g.x || !(g.u <= ate)) continue;
+    if (g.k === 'regra' && !g.nomes && g.para !== 'feito') { regras.push({ id, antes: g }); continue; }
+    if (g.k !== 'gasto' || !g.cartao || g.parte || g.tot !== undefined) continue;
+    const f = firmes[id], r = regraDeNome(nomes, g.desc), [dono, local] = (f?.para || 'aberto').split('|'), cat = f?.cat || (r?.fixaCat && r.cat) || g.cat;
+    if (dono === g.dono && (dono !== 'casal' || (local || null) === (g.local || null)) && cat === g.cat) continue;
+    compras.push({ id, antes: g, depois: { ...g, dono, local: dono === 'casal' ? local || null : undefined, suporta: undefined, cat, man: f ? true : undefined, quem: g.portador || g.quem || null, vp1: undefined, u: ate + 1 } });
+  }
+  return { compras, regras };
+}
 /** Nomes de intermediários: a mesma palavra cobre compras muito diferentes, então a escolha de uma pouco diz sobre as outras. */
 export const lojaGenerica = (desc) => /apple|google|mercado ?pago|mercado ?livre|ifood$|ifood ?club|paypal|pagseguro|amazon|shopee|tiktok/i.test(desc);
 /** O mesmo lugar escrito de formas diferentes: sem o prefixo da maquininha, sem números e com o fim cortado. */
@@ -395,8 +416,9 @@ export function planejaEntrada(dados, novo, estrito) {
   for (const [id, r] of Object.entries(novo)) {
     const a = dados.itens[id];
     if (a?.k === 'selado' && !a.x) { p.mantidos.push([id, r]); continue; } // detalhe trancado que esta senha não abre
+    if (a?.k === 'regra' && !a.x && a.para === 'feito') continue; // acerto único já respondido
     if (r.x) { if (a && !a.x) { if (r.k === 'gasto' && a.cartao && a.dono !== 'aberto') p.mantidos.push([id, a]); else { p.regs.push({ id, k: a.k, x: true }); p.retirados.push([id, a]); } } else if (!a && !estrito) p.regs.push({ id, k: r.k, x: true }); continue; }
-    if (a && ((estrito && a.x) || (r.k === 'gasto' && r.cartao && (a.x || a.tot !== undefined || a.dono !== 'aberto')))) { p.mantidos.push([id, a.x ? r : a]); continue; }
+    if (a && ((estrito && a.x) || (r.k === 'gasto' && (r.cartao || a.cartao) && (a.x || a.tot !== undefined || a.dono !== 'aberto')))) { p.mantidos.push([id, a.x ? r : a]); continue; }
     const base = a?.x ? {} : a || {};
     if (base.k && base.k !== r.k) throw new Error('formato');
     const d = { ...base, ...(base.quem === 'dois' && 'valor' in r && r.valor !== base.valor ? { quem: null, vp1: undefined } : {}), ...r }; delete d.u;
