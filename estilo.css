@@ -74,3 +74,4 @@ ol.passos{padding-left:22px;margin:0 0 12px}ol.passos li{margin-bottom:8px}
 td small{display:block;color:var(--leve)}
 .loja{border-top:1px solid var(--linha);padding:12px 0}.loja .cab{display:flex;justify-content:space-between;gap:10px;overflow-wrap:anywhere}.loja small{display:block;margin-bottom:6px}.loja .loja{margin-left:12px}.salvar{position:sticky;top:0;z-index:4;display:flex;gap:10px;padding:10px 0;background:var(--papel)}
 .barra .mm{min-width:44px;min-height:44px;padding:0;margin:-8px 10px -8px 0;font-size:1.3rem;line-height:1}
+#versao{text-align:center;font-size:.72rem;color:var(--leve);padding:14px 0 6px}#versao button{font-size:inherit}
