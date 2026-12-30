@@ -343,3 +343,22 @@ test('dia coberto pelos extratos, sem gasto, conta como zero; o que falta algum 
   assert.deepEqual(C.avancaCobertura(cfg, 'p1', ' cartão a', '2026-12-25').p1, { 'Cartão A': '2026-12-25', B: '2026-12-22' }); assert.equal(C.avancaCobertura(cfg, 'p1', 'B', '2026-12-01'), null); assert.equal(C.avancaCobertura(cfg, 'p1', 'Z', '2026-12-30'), null);
   const p = C.planejaEntrada(base({}, { coberto: { p1: { A: '2027-01-05' } } }), { config: { k: 'config', coberto: { p1: { A: '2026-12-30', B: '2026-12-30' } } } }, true); assert.deepEqual(p.regs[0].coberto, { p1: { A: '2027-01-05', B: '2026-12-30' } });
 });
+
+test('conta de toda semana: uma vez por dia da semana dentro do ciclo, cada uma com pagamento próprio', () => {
+  const cfg = { inicios: { p1: 20, p2: 1, nos: 20 }, diaUtil: { p1: true, nos: true }, recesso: { p1: true, nos: true }, inicio: '2026-12-18' };
+  const f = { k: 'fixa', dono: 'casal', local: 'l1', desc: 'Faxina', valor: 25000, semana: 2, de: '2027-01-20', cat: 'Casa' };
+  const t = (ref, e = {}, v = 'nos') => C.calcular(base({ f, ...e }, cfg), { visao: v, dataRef: ref, hoje: '2026-12-30' });
+  assert.equal(t('2026-12-30').fixas.length, 0);
+  assert.deepEqual(t('2027-01-25').fixas.map((o) => o.data), ['2027-01-26', '2027-02-02', '2027-02-09', '2027-02-16']); assert.equal(t('2027-01-25').totais.fixas, 100000);
+  assert.equal(t('2027-02-25').fixas.length, 4); assert.equal(t('2027-03-25').totais.fixas, 25000 * t('2027-03-25').fixas.length);
+  const p = t('2027-01-25', { p: { k: 'pago', conta: 'f', mes: '2027-02-02', valor: 28000, quem: 'p1' } }); assert.equal(p.totais.fixas, 103000); assert.equal(p.fixas.filter((o) => o.real !== null).length, 1);
+  assert.equal(t('2027-01-25', { f: { ...f, status: 'suspensa' } }).fixas.length, 0);
+  const r = C.resumoCasal(base({ f }, cfg), { dataRef: '2027-01-25', hoje: '2026-12-30' }); assert.equal(r.total.previsto, 100000);
+});
+
+test('conta do primeiro dia útil: a data anda, o mês da conta não', () => {
+  const cfg = { inicios: { p1: 20, p2: 1, nos: 20 }, diaUtil: { p1: true, p2: true, nos: true }, recesso: { p1: true, nos: true }, inicio: '2026-12-01', locais: { l2: { p1: 0 } } };
+  const d = base({ f: { k: 'fixa', dono: 'casal', local: 'l2', desc: 'Aluguel', valor: 300000, dia: 1, util: true, cat: 'Moradia' } }, cfg), t = (v, ref) => C.calcular(d, { visao: v, dataRef: ref, hoje: '2026-12-30' }).fixas.map((o) => [o.data, o.chave, o.parte]);
+  assert.deepEqual(t('p2', '2026-12-30'), [['2026-12-01', '2026-12', 300000]]); assert.deepEqual(t('p2', '2027-01-10'), [['2027-01-04', '2027-01', 300000]]);
+  assert.deepEqual(t('nos', '2026-12-30'), [['2027-01-04', '2027-01', 300000]]); assert.deepEqual(t('p1', '2026-12-30'), []);
+});

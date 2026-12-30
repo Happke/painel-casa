@@ -56,7 +56,7 @@ export function cicloEm(cfg, quem, data) {
 export const MAX_DESVIO = 13; // dias para antes ou depois; assim um ciclo nunca engole o vizinho
 /** O que é mensal conta uma vez em cada ciclo, mesmo no que foi esticado ou encurtado: vale o mês da regra, e a data se ajusta às pontas. O que tem data própria segue a data. */
 function noCicloDe(item, ciclo, diaPadrao, pagos) {
-  if (item.data || !ciclo.reg || (ciclo.reg.ini === ciclo.ini && ciclo.reg.fim === ciclo.fim)) return ocorrencias(item, ciclo.ini, ciclo.fim, diaPadrao, pagos);
+  if (item.data || Number.isInteger(item.semana) || !ciclo.reg || (ciclo.reg.ini === ciclo.ini && ciclo.reg.fim === ciclo.fim)) return ocorrencias(item, ciclo.ini, ciclo.fim, diaPadrao, pagos);
   return ocorrencias(item, ciclo.reg.ini, ciclo.reg.fim, diaPadrao, pagos).map((o) => ({ ...o, data: o.data < ciclo.ini ? ciclo.ini : o.data > ciclo.fim ? ciclo.fim : o.data }));
 }
 export function diasDoCiclo(c) { return Array.from({ length: c.n }, (_, i) => somaDias(c.ini, i)); }
@@ -117,9 +117,15 @@ export function ocorrencias(item, ini, fim, diaPadrao, pagos = {}) {
   }
   const parada = item.status && item.status !== 'ativa'; // parada: só ficam os meses que já foram pagos
   const vale = (d) => d >= ini && d <= fim && (!item.de || d >= item.de) && (!item.ate || d <= item.ate);
-  const monta = (d) => { const chave = d.slice(0, 7); const real = pagos[chave]; return { data: d, chave, real: real ?? null, valor: real ?? item.valor }; };
+  const monta = (d) => { const chave = d.slice(0, 7); const real = pagos[chave], u = item.util ? utilPerto(d, 1) : d; // `util`: vence no dia útil seguinte; o mês continua o da regra
+    return { data: u > fim ? d : u, chave, real: real ?? null, valor: real ?? item.valor }; };
   const fica = (l) => (parada ? l.filter((o) => o.real !== null) : l);
   if (item.data) return fica(vale(item.data) ? [monta(item.data)] : []);
+  if (Number.isInteger(item.semana)) { // toda semana, no dia escolhido (0 = domingo); cada vez tem a própria data como chave
+    const l = []; let d = somaDias(ini, (item.semana - diaSemana(ini) + 7) % 7);
+    for (; d <= fim; d = somaDias(d, 7)) if (vale(d)) l.push({ data: d, chave: d, real: pagos[d] ?? null, valor: pagos[d] ?? item.valor });
+    return fica(l);
+  }
   const dia = item.dia || diaPadrao;
   const saida = [];
   let ano = +ini.slice(0, 4), mes = +ini.slice(5, 7);
