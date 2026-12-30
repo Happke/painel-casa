@@ -6,4 +6,6 @@ Os dados são criptografados no navegador (AES-256-GCM, chave protegida por senh
 - `js/`: contas, criptografia, gravação, leitura de documentos e telas
 - `ponte/ponte.gs`: programa instalado na planilha que guarda o cofre criptografado
 - `lib/`: pdf.js e tesseract.js, sem alterações de funcionamento, com suas licenças
+- `caixa/`: caixa de entrada; guarda só envios já trancados, que apenas o painel aberto com senha destranca
+- `ferramentas/trancar.mjs`: tranca um arquivo de dados com o código público de envio
 - `testes/`: rode com `npm test` (nomes e valores inventados)

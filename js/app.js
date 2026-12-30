@@ -1,7 +1,7 @@
-import * as C from './calc.js?v=4';
-import * as K from './cofre.js';
+import * as C from './calc.js?v=5';
+import * as K from './cofre.js?v=5';
 import { origem, lerNuvem, gravarNuvem, codigoDe, linkPessoal } from './nuvem.js';
-import { interpretar, sugerirCategoria, textoDoArquivo } from './leitura.js?v=4';
+import { interpretar, sugerirCategoria, textoDoArquivo } from './leitura.js?v=5';
 
 const { reais, lerValor, lista } = C;
 const TRANCA_MIN = 15;
@@ -156,7 +156,7 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) { saiuEm = Date.now(); return; }
   if (!S) return;
   if (saiuEm && Date.now() - saiuEm > TRANCA_MIN * 60000) tranca('Trancado por falta de uso.');
-  else { mexeu(); sincroniza().catch(() => {}); }
+  else { mexeu(); sincroniza().catch(() => {}).then(buscaCaixa); }
 });
 
 let soAqui = false;
@@ -210,7 +210,7 @@ function abreSessao(r) {
   S = { ...r, mudou: 0, estado: '' };
   const minha = S.dados.itens[`acesso_${S.acesso}`]?.pessoa || 'p1';
   S.eu = minha; T = { aba: 'painel', visao: minha, filtro: 'tudo', ref: hojeOuInicio() };
-  mexeu(); desenha(); sincroniza().catch(() => {});
+  mexeu(); desenha(); sincroniza().catch(() => {}).then(buscaCaixa);
 }
 function hojeOuInicio() { const c = C.config(S.dados), h0 = C.hojeLocal(); return c.inicio && h0 < c.inicio ? c.inicio : h0; }
 
@@ -245,17 +245,82 @@ function telaPrimeira() {
       } catch (e) { erro.textContent = e?.tipo === 'conflito' ? 'O cofre já existe. Recarregue a página para entrar nele.' : textoErro(e); } finally { b.disabled = false; b.textContent = 'Criar o cofre'; }
     } }, campo('Arquivo com os dados iniciais', arq), cs.nos, erro, b)));
 }
-function lerArquivoDados(t) {
-  const j = JSON.parse(t); // 'painel-dados-2' traz registros parciais, que completam os existentes; versões antigas do painel o recusam.
+const lerArquivoDados = (t) => lerDados(JSON.parse(t));
+function lerDados(j) {
+  // 'painel-dados-2' traz registros parciais, que completam os existentes; versões antigas do painel o recusam.
   if (!['painel-dados', 'painel-dados-2'].includes(j.formato) || typeof j.itens !== 'object') throw new Error('formato');
   const tipos = ['config', 'receita', 'desconto', 'fixa', 'media', 'gasto', 'dia', 'pago', 'atrasado', 'divida', 'regra'], ok = {};
   for (const [id, r] of Object.entries(j.itens)) {
     if (!tipos.includes(r?.k)) throw new Error('formato');
     if ('valor' in r && !Number.isSafeInteger(r.valor)) throw new Error('formato');
-    if (id === '__proto__') throw new Error('formato');
+    if (id === '__proto__' || /^(escrita$|caixa$|acesso_|receb_)/.test(id) || (id === 'config') !== (r.k === 'config')) throw new Error('formato'); // registros internos nunca vêm de fora
     ok[id] = r;
   }
   return ok;
+}
+
+/** Aplica dados recebidos por arquivo. O que eles não trazem fica como está. */
+function incorpora(novo) { const p = C.planejaEntrada(S.dados, novo); grava(...p.regs); return p.repetidas.length; }
+
+/* ---------- caixa de entrada: envios preparados na conversa, já trancados ---------- */
+async function buscaCaixa() {
+  const s = S, par = s?.dados.itens.caixa; if (!par || par.x) return;
+  let envios;
+  try { const resp = await fetch(new URL(`../caixa/caixa.json?t=${Date.now()}`, import.meta.url), { cache: 'no-store' }); if (!resp.ok) return; envios = (await resp.json()).envios; } catch { return; }
+  if (!Array.isArray(envios)) return;
+  const chegou = []; let presos = 0, ruins = 0;
+  for (const e of envios) {
+    if (typeof e?.id !== 'string' || !/^[\w-]{1,40}$/.test(e.id)) continue;
+    if (s.dados.itens[`receb_${e.id}`] && !s.dados.itens[`receb_${e.id}`].x) continue;
+    let j; try { j = await K.abrirEnvio(par, e); } catch { presos++; continue; }
+    try { const itens = lerDados(j); C.planejaEntrada(s.dados, itens, true); chegou.push({ id: e.id, titulo: String(j.titulo || 'Lançamentos'), itens }); } catch { ruins++; }
+  }
+  if (S !== s) return;
+  const mudou = JSON.stringify(chegou) !== JSON.stringify(s.chegou || []) || presos !== (s.caixaPresos || 0) || ruins !== (s.caixaRuins || 0);
+  s.chegou = chegou; s.caixaPresos = presos; s.caixaRuins = ruins;
+  if (mudou && !document.querySelector('dialog[open]')) desenha();
+}
+const novosDaCaixa = () => (S.chegou || []).filter((e) => { const r = S.dados.itens[`receb_${e.id}`]; return !r || r.x; });
+const NOMES = { config: 'Ajustes', receita: 'Receita', desconto: 'Desconto', fixa: 'Conta fixa', media: 'Média', dia: 'Dia sem gasto', pago: 'Pagamento', atrasado: 'Atrasado', divida: 'Dívida', regra: 'Regra de loja', gasto: 'Gasto' };
+const planoDe = (e) => { try { return C.planejaEntrada(S.dados, e.itens, true); } catch { return null; } };
+const resumoPlano = (p) => JSON.stringify([p.regs, p.repetidas.length, p.mantidos.length]);
+async function respondeEnvio(e, sim, visto) {
+  const s = S, reg = { id: `receb_${e.id}`, k: 'recebido', sim, em: C.hojeLocal() };
+  avisa('Conferindo com a planilha…', 0);
+  try { await sincroniza(); } catch { avisa('Sem conexão com a planilha. Nada mudou; tente de novo em instantes.', 8000); return; }
+  if (S !== s) return;
+  if (!novosDaCaixa().some((x) => x.id === e.id)) { desenha(); avisa('Este envio já foi respondido no outro aparelho.', 7000); return; }
+  if (!sim) { grava(reg); avisa('Recusado. Nada entrou no painel. Dá para rever em Ajustes.', 7000); return; }
+  const p = planoDe(e);
+  if (!p || resumoPlano(p) !== visto) { desenha(); avisa('O painel mudou nesse meio-tempo. Confira o resumo de novo.', 8000); return; }
+  grava(...p.regs, reg); avisa('Incluído no painel.');
+}
+function folhaCaixa() {
+  return novosDaCaixa().map((e) => {
+    const p = planoDe(e); if (!p) return h('section', { class: 'folha' }, h('h2', {}, `Chegou da conversa: ${e.titulo}`), h('p', { class: 'erro' }, 'Este envio não combina com o que está no painel. Avise na conversa.'), h('button', { onclick: () => respondeEnvio(e, false) }, 'Recusar'));
+    const visto = resumoPlano(p), n = (q, um, varios) => q > 0 && `${q} ${q === 1 ? um : varios}`;
+    const nome = (r) => r.desc || r.cat || (r.conta && (S.dados.itens[r.conta]?.desc || e.itens[r.conta]?.desc)) || '';
+    const mostra = (c, v) => (v === null || v === undefined || v === '' ? 'vazio' : c === 'valor' ? reais(v) : c === 'data' || c === 'venc' ? curta(v) : c === 'dono' ? nomeDono(v) : c === 'local' ? nomeLocal(v) : typeof v === 'object' ? '' : String(v));
+    const CAMPOS = { valor: 'valor', data: 'data', venc: 'vencimento', dono: 'de quem é', local: 'local', desc: 'nome', cat: 'categoria', status: 'situação', dia: 'dia' };
+    const muda = (a, d) => { const l = Object.keys(CAMPOS).filter((c) => (a[c] ?? null) !== (d[c] ?? null)).map((c) => `${CAMPOS[c]}: de ${mostra(c, a[c])} para ${mostra(c, d[c])}`); return l.join('; ') || 'outros detalhes'; };
+    const linha = (r) => [NOMES[r.k], r.data && curta(r.data), nome(r), typeof r.valor === 'number' && reais(r.valor), r.k === 'gasto' && nomeDono(r.dono)].filter(Boolean).join(' · ');
+    const gastos = p.novos.map(([, r]) => r).filter((r) => r.k === 'gasto'), outros = p.novos.length - gastos.length;
+    return h('section', { class: 'folha' }, h('h2', {}, `Chegou da conversa: ${e.titulo}`),
+      h('p', {}, [gastos.length > 0 && `${n(gastos.length, 'gasto novo', 'gastos novos')}, ${reais(gastos.reduce((a, g) => a + g.valor, 0))}`, n(outros, 'outro registro novo', 'outros registros novos'), n(p.retirados.length, 'registro a retirar', 'registros a retirar')].filter(Boolean).join('; ') || (p.alterados.length ? '' : 'Nada novo: tudo isto já está no painel.')),
+      p.alterados.length > 0 && h('div', {}, h('p', {}, h('strong', {}, `Muda o que já está no painel (${p.alterados.length}):`)), h('ul', { class: 'peq' }, p.alterados.map(([, a, d]) => h('li', {}, `${NOMES[d.k]} ${nome(a) || nome(d)}: ${muda(a, d)}`)))),
+      (p.repetidas.length > 0 || p.mantidos.length > 0) && h('p', { class: 'peq leve' }, [n(p.repetidas.length, 'compra já lançada não será repetida', 'compras já lançadas não serão repetidas'), n(p.mantidos.length, 'registro que vocês já classificaram ou apagaram fica como está', 'registros que vocês já classificaram ou apagaram ficam como estão')].filter(Boolean).join('; ')),
+      p.novos.length + p.retirados.length > 0 && h('details', {}, h('summary', {}, 'Ver tudo antes de incluir'), h('ul', { class: 'peq' }, p.novos.map(([, r]) => h('li', {}, linha(r))), p.retirados.map(([, r]) => h('li', {}, `Retira: ${linha(r)}`)))),
+      h('div', { class: 'linha' }, h('button', { class: 'forte', onclick: () => respondeEnvio(e, true, visto) }, p.regs.length ? 'Incluir no painel' : 'Entendi'), p.regs.length > 0 && h('button', { onclick: () => respondeEnvio(e, false) }, 'Recusar')));
+  });
+}
+function folhaCodigo() {
+  const par = S.dados.itens.caixa, ligada = par && !par.x, recusados = Object.entries(S.dados.itens).filter(([, r]) => r.k === 'recebido' && !r.x && !r.sim);
+  const liga = async () => { const p = await K.novoPar(); S.chegou = []; grava({ id: 'caixa', k: 'caixa', ...p }); copia(`painel-envio:${p.pub}`, 'Código copiado. Cole na conversa.'); };
+  return h('section', { class: 'folha' }, h('h2', {}, 'Receber da conversa'), h('p', {}, ligada ? 'Ligado. O que você mandar na conversa chega trancado e aparece no Painel, para incluir com um toque.' : 'Crie o código de envio e cole na conversa. Ele só serve para trancar dados para este painel: não abre nada e não é a sua senha.'),
+    h('div', { class: 'linha' }, ligada ? h('button', { onclick: () => copia(`painel-envio:${par.pub}`, 'Código copiado. Cole na conversa.') }, 'Copiar o código de envio') : h('button', { class: 'forte', onclick: liga }, 'Criar e copiar o código de envio'),
+      ligada && h('button', { onclick: () => buscaCaixa().then(() => { const n = novosDaCaixa().length; if (n) vaiPara('painel'); else avisa('Nada novo por enquanto.'); }) }, 'Procurar agora'),
+      recusados.length > 0 && h('button', { onclick: () => { grava(...recusados.map(([id, r]) => ({ id, k: r.k, x: true }))); buscaCaixa().then(() => vaiPara('painel')); } }, 'Rever os recusados')),
+    S.caixaPresos > 0 && h('p', { class: 'erro' }, `${S.caixaPresos} ${S.caixaPresos === 1 ? 'envio não abriu' : 'envios não abriram'}: foram trancados com um código antigo. Avise na conversa.`), S.caixaRuins > 0 && h('p', { class: 'erro' }, `${S.caixaRuins} ${S.caixaRuins === 1 ? 'envio veio incompleto' : 'envios vieram incompletos'} e não será usado. Avise na conversa.`));
 }
 
 /* ---------- telas ---------- */
@@ -295,13 +360,14 @@ function desenha() {
   pintaEstado(); scrollTo(0, y);
 }
 
+let verBruta = false; // no Caminho do dinheiro: começa fechado, na receita líquida
 const SINAL = { verde: ['↓', 'abaixo do limite'], amarelo: ['=', 'no limite'], vermelho: ['↑', 'acima do limite'] };
 function telaPainel(R, cfg) {
   const t = R.totais, hoje = C.hojeLocal(), noCiclo = hoje >= R.ciclo.ini && hoje <= R.ciclo.fim;
   const vazio = !R.receitas.length && !R.fixas.length && !R.gastos.length && !t.media;
   const ab = lista(S.dados, 'gasto').filter((g) => g.dono === 'aberto'), abC = ab.filter((g) => g.data >= R.ciclo.ini && g.data <= R.ciclo.fim), som = (l) => reais(l.reduce((a, g) => a + g.valor, 0));
   const pend = ab.length > 0 && h('section', { class: 'folha' }, h('h2', {}, `${ab.length} ${ab.length === 1 ? 'compra' : 'compras'} a classificar`), h('p', {}, `Falta dizer se são individuais ou do casal: ${som(abC)} neste ciclo e ${som(ab.filter((g) => g.data < R.ciclo.ini))} em ciclos anteriores, que formam a média. `, T.visao === 'nos' ? 'No conjunto, todas já contam.' : `Enquanto isso, não entram nas contas de ${nomeDono(T.visao)}, e o limite acima fica mais folgado do que o real.`), h('button', { class: 'forte', onclick: () => vaiPara('classificar') }, 'Classificar compras'));
-  if (vazio) return [pend, h('section', { class: 'folha' }, h('h2', {}, 'Ainda sem dados'), h('p', {}, `Nada foi lançado para ${T.visao === 'nos' ? 'o casal' : nomeDono(T.visao)}. As receitas e contas entram em Contas; os gastos do dia, em Lançar.`), h('button', { class: 'forte', onclick: () => vaiPara('contas') }, 'Cadastrar receitas e contas'))];
+  if (vazio) return [folhaCaixa(), pend, h('section', { class: 'folha' }, h('h2', {}, 'Ainda sem dados'), h('p', {}, `Nada foi lançado para ${T.visao === 'nos' ? 'o casal' : nomeDono(T.visao)}. As receitas e contas entram em Contas; os gastos do dia, em Lançar.`), h('button', { class: 'forte', onclick: () => vaiPara('contas') }, 'Cadastrar receitas e contas'))];
   const falta = R.calendario.filter((d) => d.atrasadoLancar).length;
   const limite = Math.max(0, t.limiteHoje), acabou = t.diasAbertos === 0;
   const topo = h('section', { class: 'folha' },
@@ -321,18 +387,18 @@ function telaPainel(R, cfg) {
     })),
   h('div', { class: 'legenda' }, h('span', {}, h('i', { class: 'a' }), '↓ abaixo'), h('span', {}, h('i', { class: 'b' }), '= empatou'), h('span', {}, h('i', { class: 'c' }), '↑ acima'), h('span', {}, h('i', { class: 'd' }), 'cor fraca: previsão'), h('span', {}, h('i', { class: 'e' }), 'há conta fixa no dia')));
   const soma = (l) => l.reduce((a, o) => a + o.parte, 0);
-  const blocos = new Map(); for (const d of R.descontos) blocos.set(d.item.bloco || 'Descontos em folha', (blocos.get(d.item.bloco || 'Descontos em folha') || 0) + d.parte);
-  const max = Math.max(t.receita, 1);
+  const max = Math.max(verBruta ? t.receita : t.liquido, 1);
   const barra = (rot, v, cl) => h('div', { class: 'barra' }, h('div', { class: 'cab' }, h('span', {}, rot), h('strong', { class: 'num' }, reais(v))), h('div', { class: 'trilho' }, h('span', { class: cl, larg: `${Math.min(100, (Math.abs(v) / max) * 100)}%` })));
   const sobraFinal = t.disponivel - (T.filtro === 'tudo' ? t.projecao : C.calcular(S.dados, { visao: T.visao, dataRef: T.ref, hoje }).totais.projecao);
-  const caminho = h('section', { class: 'folha' }, h('h2', {}, 'Caminho do dinheiro no ciclo'), barra('Receita bruta', t.receita, 't-real'), [...blocos].map(([n, v]) => barra(`− ${n}`, v, 't-sai')), barra('= Receita líquida', t.liquido, 't-real'),
+  const caminho = h('section', { class: 'folha' }, h('h2', {}, 'Caminho do dinheiro no ciclo'), verBruta && t.descontos !== 0 && [barra('Receita bruta', t.receita, 't-real'), barra('− Descontos legais', t.descontos, 't-sai')],
+    barra([t.descontos !== 0 && h('button', { class: 'mm', 'aria-expanded': String(verBruta), 'aria-label': verBruta ? 'Esconder receita bruta e descontos legais' : 'Mostrar receita bruta e descontos legais', onclick: () => { verBruta = !verBruta; desenha(); } }, verBruta ? '−' : '+'), verBruta && t.descontos !== 0 ? '= Receita líquida' : 'Receita líquida'], t.liquido, 't-real'),
     barra('− Contas fixas', t.fixas, 't-sai'), barra('− Variáveis (real + previsão)', t.disponivel - sobraFinal, 't-sai'), barra(sobraFinal < 0 ? '= Falta' : '= Sobra', Math.abs(sobraFinal), sobraFinal < 0 ? 't-falta' : 't-sobra'),
     T.visao !== 'nos' && h('p', { class: 'peq leve' }, `Das despesas do casal entra aqui a parte de ${nomeDono(T.visao)}: o que pagou de fato ou, enquanto isso não for anotado, o que lhe cabe pela regra do local.`));
   const mc = Math.max(1, ...R.categorias.map((c) => Math.max(c.media, c.real)));
   const cats = h('section', { class: 'folha' }, h('h2', {}, 'Variáveis por categoria'), R.categorias.length ? R.categorias.map((c) => h('div', { class: 'barra' }, h('div', { class: 'cab' }, h('span', {}, c.cat), h('span', { class: 'num' }, h('strong', {}, reais(c.real)), h('span', { class: 'leve' }, ` de ${reais(c.media)}`))),
     h('div', { class: 'trilho' }, h('span', { class: 't-prev', larg: `${(Math.max(0, c.media) / mc) * 100}%` }), h('span', { class: 't-real', larg: `${(Math.max(0, c.real) / mc) * 100}%` })))) : h('p', { class: 'leve' }, 'Sem gastos variáveis nesta visão.'),
   R.categorias.length > 0 && h('p', { class: 'peq leve' }, 'Barra forte: já gasto. Barra fraca: média do mês.'));
-  return [topo, pend, h('div', { class: 'grade' }, h('div', {}, cal, T.filtro !== 'individual' && folhaCasal()), h('div', {}, caminho, cats))];
+  return [folhaCaixa(), topo, pend, h('div', { class: 'grade' }, h('div', {}, cal, T.filtro !== 'individual' && folhaCasal()), h('div', {}, caminho, cats))];
 }
 
 /* ---------- classificar compras ---------- */
@@ -547,9 +613,12 @@ function formDivida(d) {
 /* ---------- lançar ---------- */
 function abreLancar() {
   const hoje = C.hojeLocal();
-  const arq = h('input', { type: 'file', accept: 'image/*,application/pdf,.csv,.txt,.ofx,.xml', onchange: async () => {
+  const arq = h('input', { type: 'file', accept: 'image/*,application/pdf,.csv,.txt,.ofx,.xml,.json,application/json', onchange: async () => {
     const f = arq.files[0]; if (!f) return; const est = d.querySelector('.lendo'); est.textContent = 'Lendo…';
     try {
+      if (/\.json$/i.test(f.name) || f.type === 'application/json') { // arquivo preparado para o painel: segue para Importar dados
+        const novo = lerArquivoDados(await f.text()); if (!d.open || !S) return; d.close(); importar(novo); return;
+      }
       const t = await textoDoArquivo(f, { avisa: (m) => { est.textContent = m; }, pedirSenha: pedeSenhaPdf });
       if (!d.open || !S) return;
       const r = interpretar(t, { hoje }); d.close();
@@ -607,7 +676,8 @@ function telaAjustes() {
     h('div', { class: 'dois' }, campo('Primeira pessoa', n1), campo('Segunda pessoa', n2), campo('Dia em que o ciclo dela começa', i1), campo('Dia em que o ciclo dela começa', i2)), campo('Dia em que começa o ciclo conjunto', ic), campo(`Despesas do casal sem local definido: parte de ${cfg.nomes.p1} (%)`, dv), campo('Margem para contar como empate (%)', tol), campo('Receita usada para dividir as despesas do casal', rb), h('label', { class: 'marca' }, rr, 'Nessa divisão, contar o repasse mensal como receita de quem recebe'), e1, h('button', { class: 'forte' }, 'Salvar'))),
     h('section', { class: 'folha' }, h('h2', {}, 'Senhas'), h('p', {}, acessos.length > 1 ? 'Cada um já tem a própria senha.' : `Só ${nomeDono(S.eu)} tem senha por enquanto.`), h('div', { class: 'linha' }, h('button', { onclick: () => formSenhaOutro(outro) }, acessos.includes(outro) ? `Refazer a senha de ${nomeDono(outro)}` : `Criar a senha de ${nomeDono(outro)}`), h('button', { onclick: formMinhaSenha }, 'Trocar a minha senha'), h('button', { onclick: () => tranca('Trancado.') }, 'Trancar agora')), S.presos.length > 0 && h('p', {}, h('br'), h('button', { class: 'forte', onclick: formPresos }, 'Recuperar lançamentos presos à senha anterior')), h('p', { class: 'peq leve' }, h('br'), 'Não existe “esqueci a senha”. Se um esquecer, o outro entra e cria uma nova para ele.'))),
   h('div', {}, h('section', { class: 'folha' }, h('h2', {}, 'Locais das despesas do casal'), h('p', {}, temLocais() ? `${cfg.locais.l1.nome}: cabe a ${cfg.nomes.p1}. ${cfg.locais.l2.nome}: cabe a ${cfg.nomes.p2}.` : 'Ainda não definidos.'), h('button', { onclick: formLocais }, 'Definir locais')), onde && h('section', { class: 'folha' }, h('h2', {}, 'Usar no iPhone'), h('p', {}, 'Abra o link pessoal no Safari, toque em Compartilhar e em Adicionar à Tela de Início. O link serve para os dois; cada um entra com a própria senha.'), h('button', { onclick: () => copia(linkPessoal(onde), 'Link copiado.') }, 'Copiar o link pessoal')),
-    h('section', { class: 'folha' }, h('h2', {}, 'Arquivos'), h('div', { class: 'linha' }, h('button', { onclick: importar }, 'Importar dados'), h('button', { onclick: async () => baixar(`cofre-${C.hojeLocal()}.json`, await K.montarCofre(S.bruta, S.acessos, S.dados)) }, 'Baixar cópia com senha'), h('button', { onclick: exportarAberto }, 'Baixar cópia aberta')))));
+    onde && folhaCodigo(),
+    h('section', { class: 'folha' }, h('h2', {}, 'Arquivos'), h('div', { class: 'linha' }, h('button', { onclick: () => importar() }, 'Importar dados'), h('button', { onclick: async () => baixar(`cofre-${C.hojeLocal()}.json`, await K.montarCofre(S.bruta, S.acessos, S.dados)) }, 'Baixar cópia com senha'), h('button', { onclick: exportarAberto }, 'Baixar cópia aberta')))));
 }
 function formPresos() {
   const i = h('input', { type: 'password', autocomplete: 'off' });
@@ -616,7 +686,7 @@ function formPresos() {
     for (const [k, t] of S.presos) { let v = null; try { v = await K.abrirComSenha(K.lerCofre(t), i.value); } catch { /* cópia ilegível: fica onde está */ } if (v) abertos.push([k, t, v.dados]); }
     if (!abertos.length) return 'Essa senha não abriu os lançamentos guardados.';
     for (const [k, t, d] of abertos) {
-      for (const [id, reg] of Object.entries(d.itens)) if (!['acesso', 'escrita', 'config'].includes(reg.k)) S.dados = K.juntar(S.dados, { itens: { [id]: reg } });
+      for (const [id, reg] of Object.entries(d.itens)) if (!['acesso', 'escrita', 'config', 'caixa'].includes(reg.k)) S.dados = K.juntar(S.dados, { itens: { [id]: reg } });
       S.lidas.push([k, t]); S.presos = S.presos.filter(([x]) => x !== k);
     }
     marcaMudanca(); desenha(); avisa('Lançamentos recuperados.');
@@ -648,6 +718,7 @@ function formMinhaSenha() {
       for (const id of Object.keys(dados.itens)) if (/^acesso_/.test(id)) dados.itens[id] = { k: dados.itens[id].k, x: true, u: Date.now() };
       dados.itens[`acesso_${novo.id}`] = { k: 'acesso', pessoa: s0.eu, u: Date.now() };
       dados.itens.escrita = nova;
+      if (dados.itens.caixa) dados.itens.caixa = { k: 'caixa', x: true, u: Date.now() }; // chave antiga pode ter sido vista: exige novo código de envio
       const texto = await K.montarCofre(bruta, [novo], dados);
       if (!rem) { if (!guarda(PENDENTE, texto)) return 'Este navegador não deixou guardar o cofre novo. Nada mudou.'; guarda(COPIA, null); break; }
       try { await gravarNuvem(onde, velha, texto, rem.rev, nova.chave); guarda(COPIA, texto); guarda(PENDENTE, null); break; } catch (e) { if (!['conflito', 'rede', 'chave'].includes(e.tipo) || i >= 4) throw e; await new Promise((ok) => setTimeout(ok, 1000 * (i + 1))); }
@@ -656,14 +727,16 @@ function formMinhaSenha() {
     Object.assign(S, { bruta, acesso: novo.id, acessos: [novo], dados }); desenha(); avisa('Cofre refeito com a nova senha.', 7000);
   }, { rotulo: 'Trocar' });
 }
-function importar() {
-  const a = h('input', { type: 'file', accept: '.json,application/json' });
-  let novo = null; const res = h('p', {}); a.addEventListener('change', async () => { novo = null; try { novo = lerArquivoDados(await a.files[0].text()); const ids = Object.keys(novo), sub = ids.filter((i) => S.dados.itens[i] && !S.dados.itens[i].x).length; res.textContent = `${ids.length - sub} registro(s) novo(s) e ${sub} atualização(ões).`; } catch { res.textContent = 'Esse arquivo não é de dados do painel.'; } });
-  formulario('Importar dados', [campo('Arquivo preparado para o painel', a), res], () => { if (!novo) return 'Escolha um arquivo válido.'; grava(...Object.entries(novo).filter(([id, r]) => { const a = S.dados.itens[id]; return !(a && r.k === 'gasto' && r.cartao && (a.x || a.dono !== 'aberto')); }).map(([id, r]) => { /* compra já classificada ou apagada por eles não volta atrás */ const a = S.dados.itens[id]?.x ? {} : S.dados.itens[id] || {}; return { ...a, ...(a.quem === 'dois' && 'valor' in r && r.valor !== a.valor ? { quem: null, vp1: undefined } : {}), ...r, id }; })); // o que o arquivo não traz fica como está
-    avisa('Dados importados.'); }, { rotulo: 'Importar' });
+const contaArquivo = (novo) => { const ids = Object.keys(novo), sub = ids.filter((i) => S.dados.itens[i] && !S.dados.itens[i].x).length; return `${ids.length - sub} registro(s) novo(s) e ${sub} atualização(ões).`; };
+/** pronto: dados já lidos, quando a pessoa escolheu o arquivo pelo botão Lançar. */
+function importar(pronto) {
+  let novo = pronto || null; const res = h('p', {}, novo ? contaArquivo(novo) : null), a = h('input', { type: 'file', accept: '.json,application/json' });
+  a.addEventListener('change', async () => { novo = null; try { novo = lerArquivoDados(await a.files[0].text()); res.textContent = contaArquivo(novo); } catch { res.textContent = 'Esse arquivo não é de dados do painel.'; } });
+  formulario('Importar dados', [pronto ? h('p', {}, 'Este arquivo foi preparado para o painel. Ele não é uma nota: traz vários registros de uma vez.') : campo('Arquivo preparado para o painel', a), res], () => { if (!novo) return 'Escolha um arquivo válido.'; const n = incorpora(novo);
+    avisa(`Dados importados.${n ? ` ${n} compra(s) já lançada(s) não foram repetidas.` : ''}`); }, { rotulo: 'Importar' });
 }
 function exportarAberto() {
-  formulario('Baixar cópia aberta', [h('p', {}, 'Este arquivo sai sem criptografia: quem o tiver lê tudo. Serve para conferência ou para montar planilhas. Não o deixe em pasta compartilhada.')], () => { const itens = Object.fromEntries(Object.entries(S.dados.itens).filter(([, r]) => !r.x && !['escrita', 'acesso'].includes(r.k)).map(([id, { u, ...r }]) => [id, r])); baixar(`painel-aberto-${C.hojeLocal()}.json`, JSON.stringify({ formato: 'painel-dados', itens }, null, 1)); }, { rotulo: 'Baixar mesmo assim' });
+  formulario('Baixar cópia aberta', [h('p', {}, 'Este arquivo sai sem criptografia: quem o tiver lê tudo. Serve para conferência ou para montar planilhas. Não o deixe em pasta compartilhada.')], () => { const itens = Object.fromEntries(Object.entries(S.dados.itens).filter(([, r]) => !r.x && !['escrita', 'acesso', 'caixa', 'recebido'].includes(r.k)).map(([id, { u, ...r }]) => [id, r])); baixar(`painel-aberto-${C.hojeLocal()}.json`, JSON.stringify({ formato: 'painel-dados', itens }, null, 1)); }, { rotulo: 'Baixar mesmo assim' });
 }
 
 inicio();
