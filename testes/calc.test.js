@@ -287,3 +287,7 @@ test('acerto pedido pela pessoa vale uma vez em compra já classificada', () => 
   assert.equal(C.planejaEntrada({ itens: { a: p.regs[0] } }, novo, true).regs.length, 0);
   assert.equal(C.planejaEntrada({ itens: { a: { ...g, x: true } } }, novo, true).regs.length, 0);
 });
+test('estimativa de juros do atraso: por dia, até a data e IOF', () => {
+  assert.deepEqual(C.estimaJuros({ valor: 100000, taxaMes: 1500, venc: '2026-12-22', jurosAte: '2027-01-11' }), { dias: 20, porDia: 500, juros: 10000, iof: 544 });
+  assert.equal(C.estimaJuros({ valor: 100000, venc: '2026-12-22' }), null);
+});

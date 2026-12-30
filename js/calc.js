@@ -456,7 +456,7 @@ export function cruza(existentes, novos) {
   passo(true, (g, n) => mesmaCompra({ ...g, valor: quanto(g), data: quando(g) }, { ...n, data: quando(n) }));
   passo(true, (g, n) => quando(g) === quando(n) && similar(g.desc, n.desc));
   passo(false, (g, n) => quando(g) === quando(n));
-  passo(false, (g, n) => fonte(g) !== fonte(n) && similar(g.desc, n.desc) && longe(quando(g), quando(n)) <= 3);
+  passo(false, (g, n) => (fonte(g) !== fonte(n) || !g.cartao || g.informado) && similar(g.desc, n.desc) && longe(quando(g), quando(n)) <= 3);
   return res;
 }
 /** Divide uma compra: cada parte vira um gasto próprio e a original fica com o resto. Guarda em `tot` o valor do extrato, para reconhecê-la se vier de novo. */
@@ -499,9 +499,31 @@ export function posicaoGuardado(r, dados) {
   const depois = r.forma && r.data ? vivos(dados, 'gasto').filter((g) => g.cartao && !g.parte && g.forma === r.forma && g.data > r.data).reduce((t, g) => t + (g.tot ?? g.valor), 0) : 0;
   const usado = (r.usado || 0) + depois; return { guardado: r.valor, usado, depois, livre: Math.max(0, r.valor - usado) };
 }
+/** Estimativa do que um atraso no cartão custa até uma data: juros simples por dia (taxaMes em centésimos de %) e IOF de crédito (0,38% + 0,0082% ao dia). */
+export function estimaJuros(a) {
+  if (!(a.taxaMes > 0) || !a.venc || !a.jurosAte || a.jurosAte <= a.venc) return null;
+  const dias = Math.round((Date.parse(a.jurosAte) - Date.parse(a.venc)) / 864e5), porDia = a.valor * a.taxaMes / 1e4 / 30;
+  return { dias, porDia: Math.round(porDia), juros: Math.round(porDia * dias), iof: Math.round(a.valor * (0.0038 + 0.000082 * dias)) };
+}
+/** Limite livre de um cartão numa data, menos as compras lançadas depois dela, e as cobranças automáticas até o fechamento.
+ *  previstas: [{ dia, desc, valor }]. Limite de cartão não é dinheiro: nada daqui entra no limite diário nem na previsão. */
+export function posicaoLimite(r, dados, hoje) {
+  const compras = vivos(dados, 'gasto').filter((g) => g.cartao && !g.parte && g.forma === r.forma && g.data > r.data), usadas = new Set(), previstas = [];
+  const depois = compras.reduce((t, g) => t + (g.tot ?? g.valor), 0), livre = r.valor - depois;
+  for (let d = somaDias(r.data, 1), n = 0; d <= r.fecha && n < 62; d = somaDias(d, 1), n++) {
+    const dia = +d.slice(8), fimMes = +somaDias(d, 1).slice(8) === 1;
+    for (const p of r.previstas || []) {
+      if (!(p.dia === dia || (fimMes && p.dia > dia))) continue;
+      const g = compras.find((x) => !usadas.has(x) && similar(x.desc, p.desc) && Math.abs(Date.parse(x.data) - Date.parse(d)) <= 4 * 864e5);
+      if (g) usadas.add(g); else previstas.push({ data: d, desc: p.desc, valor: p.valor });
+    }
+  }
+  const soma = previstas.reduce((t, p) => t + p.valor, 0);
+  return { livre, depois, previstas, soma, passa: Math.max(0, soma - livre), vencida: hoje > r.fecha };
+}
 function confereRegistro(r) {
   const texto = (v) => typeof v === 'string' && v.trim() !== '', valor = Number.isSafeInteger(r.valor), dono = ['p1', 'p2', 'casal', 'aberto'].includes(r.dono), dia = (v) => typeof v === 'string' && dataValida(v);
   const ok = { gasto: () => valor && dono && texto(r.desc) && texto(r.cat) && dia(r.data), receita: () => valor && dono && texto(r.desc), desconto: () => valor && dono && texto(r.desc), fixa: () => valor && dono && texto(r.desc),
-    media: () => valor && dono && texto(r.cat), dia: () => dono, pago: () => valor && texto(r.conta) && texto(r.mes), atrasado: () => valor && texto(r.desc) && (!r.venc || dia(r.venc)), divida: () => valor && texto(r.desc), guardado: () => valor && texto(r.desc) && dono && dia(r.data) && (r.usado === undefined || Number.isSafeInteger(r.usado)), regra: () => texto(r.loja) && texto(r.para), config: () => true }[r.k];
+    media: () => valor && dono && texto(r.cat), dia: () => dono, pago: () => valor && texto(r.conta) && texto(r.mes), atrasado: () => valor && texto(r.desc) && (!r.venc || dia(r.venc)), divida: () => valor && texto(r.desc), limite: () => valor && texto(r.desc) && texto(r.forma) && dono && dia(r.data) && dia(r.fecha) && (r.previstas === undefined || (Array.isArray(r.previstas) && r.previstas.every((p) => texto(p.desc) && Number.isSafeInteger(p.valor) && p.dia >= 1 && p.dia <= 31))), guardado: () => valor && texto(r.desc) && dono && dia(r.data) && (r.usado === undefined || Number.isSafeInteger(r.usado)), regra: () => texto(r.loja) && texto(r.para), config: () => true }[r.k];
   if (!ok?.()) throw new Error('formato');
 }
