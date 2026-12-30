@@ -32,3 +32,13 @@ test('extrato de conta: separa gasto de dinheiro que só muda de lugar', () => {
   const t = '\ufeffdata,hora,tipo,"origem / destino",valor,"forma de pagamento"\n2026-10-03,10:00,"Pix enviado","FULANO DE TAL","−R$ 1.010,50","Com saldo"\n2026-10-03,10:01,"Pagamento realizado","Fatura Banco Card","−R$ 20,00","Com saldo"\n2026-10-03,10:02,"Pix recebido","FULANO DE TAL","+R$ 5,00",\n2026-10-03,10:03,"Guardado no cofrinho","Compra no crédito de R$ 7.00 em Loja","−R$ 3,00","Com saldo"\n2026-10-03,10:04,"Pagamento realizado",Escola,"−R$ 8,00","Com saldo"\n';
   const r = interpretar(t, { hoje: '2026-10-05' }); assert.equal(r.tipo, 'extrato'); assert.deepEqual(r.itens.map((i) => [i.valor, i.marcar]), [[101050, true], [2000, false], [-500, false], [300, false], [800, true]]); assert.ok(r.itens[1].motivo && !r.itens[0].motivo); assert.equal(r.itens[4].desc, 'Escola');
 });
+test('extrato com coluna de saldo: lê o valor do lançamento e anula débito estornado no mesmo dia', () => {
+  const cab = 'Data Lançamentos Valor (R$) Saldo (R$)\n', deb = '07/10/2026 DEB MENSALID MODELO ( - R$ 50,00 -R$ 40,00\nDoc.: 1 )\n', est = '07/10/2026 ESTORNO MENSALID MODELO R$ 50,00 R$ 10,00\n';
+  const r = interpretar(`${cab}${est}${deb}${deb}${est}${deb}08/10/2026 PIX FULANO - R$ 5,00 R$ 5,00\n09/10/2026 CREDITO MODELO R$ 1.000,00 R$ 1.005,00\n10/10/2026 ESTORNO OUTRA COISA R$ 5,00 R$ 1.010,00`, { hoje: '2026-10-12' });
+  assert.equal(r.tipo, 'extrato'); assert.equal(r.anulados, 2);
+  assert.deepEqual(r.itens.map((i) => [i.data, i.valor, i.marcar]), [['2026-10-07', 5000, true], ['2026-10-08', 500, true], ['2026-10-09', -100000, false], ['2026-10-10', -500, false]]);
+});
+test('extrato com saldo: descrição partida acima e abaixo da linha da data', () => {
+  const r = interpretar('Data Lançamentos Valor (R$) Saldo (R$)\nDEB MENSALID MODELO (\n07/10/2026 - R$ 50,00 -R$ 40,00\nDoc.: 1 )\nESTORNO MENSALID\n07/10/2026 R$ 50,00 R$ 10,00\nMODELO ( Doc.: 1 )\nTARIFA DE\n08/10/2026 - R$ 3,00 R$ 7,00\nCONTA', { hoje: '2026-10-12' });
+  assert.equal(r.anulados, 1); assert.deepEqual(r.itens.map((i) => [i.desc, i.valor]), [['TARIFA DE', 300]]);
+});

@@ -1,6 +1,6 @@
 // Leitura de notas, faturas e contas, feita inteiramente dentro do aparelho.
 // Nenhum documento é enviado para a internet. O resultado é sempre uma sugestão, para a pessoa conferir.
-import { lerValor, dataValida, somaDias } from './calc.js?v=21';
+import { lerValor, dataValida, somaDias } from './calc.js?v=22';
 
 const MESES = { jan: 1, fev: 2, mar: 3, abr: 4, mai: 5, jun: 6, jul: 7, ago: 8, set: 9, out: 10, nov: 11, dez: 12 };
 const VALOR = String.raw`(?:[-−–](?=\d|R\$))?(?:R\$\s*[-−–]?)?(?:\d{1,3}(?:\.\d{3})+|\d+),\d{2}[-−–]?`; // sinal só vale colado ao valor
@@ -46,13 +46,38 @@ function linhaDeConta(l) {
   return { data: m[1], desc: desc || m[2], valor: sai ? v : -v, conta: true, motivo, marcar: sai && !motivo };
 }
 
+/** Extrato com coluna de saldo: "dd/mm/aaaa DESCRIÇÃO - R$ 10,00 R$ 90,00". O primeiro valor é o lançamento; o segundo é só o saldo que ficou. */
+function linhaComSaldo(l) {
+  const m = /^(\d{2})\/(\d{2})\/(\d{4}) (.+?) ([-−–+] ?)?R\$ ?([-−–] ?)?([\d.]*\d,\d{2}) (?:[-−–] ?)?R\$ ?(?:[-−–] ?)?[\d.]*\d,\d{2}$/.exec(l); if (!m) return null;
+  const data = `${m[3]}-${m[2]}-${m[1]}`, v = lerValor(m[7]), sai = /[-−–]/.test(`${m[5] || ''}${m[6] || ''}`), desc = m[4].replace(/\s*\($/, '').trim();
+  if (!dataValida(data) || !v) return null;
+  const barra = NAO_E_COMPRA.test(semAcento(desc)) ? 'Pode ser pagamento ou encargo já lançado.' : null, motivo = sai ? barra : 'Entrada de dinheiro.';
+  return { data, desc, valor: sai ? v : -v, conta: true, motivo, marcar: !motivo };
+}
+
+const DEVOLVE = /\b(estorn|devol|cancelad)/;
+const palavras = (d) => semAcento(d).split(/[^a-z0-9]+/).filter((p) => p.length > 3 && !DEVOLVE.test(p));
+/** Débito e estorno do mesmo dia, do mesmo valor e com o mesmo nome se anulam: nenhum dos dois é gasto nem receita. */
+function semEstornos(itens) {
+  const fora = new Set();
+  itens.forEach((e, i) => {
+    if (e.valor >= 0 || !DEVOLVE.test(semAcento(e.desc))) return;
+    const nomes = palavras(e.desc), j = itens.findIndex((d, k) => !fora.has(k) && d.valor === -e.valor && d.data === e.data && palavras(d.desc).some((p) => nomes.includes(p)));
+    if (j >= 0) fora.add(i).add(j);
+  });
+  return { itens: itens.filter((_, i) => !fora.has(i)), anulados: fora.size / 2 };
+}
+
 export function interpretar(texto, { hoje }) {
-  if (/<STMTTRN>/i.test(texto)) return { tipo: 'extrato', itens: lerOfx(texto) };
+  if (/<STMTTRN>/i.test(texto)) return { tipo: 'extrato', ...semEstornos(lerOfx(texto)) };
   if (/<(nfeProc|NFe|infNFe)[\s>]/.test(texto)) { const n = lerNfe(texto); if (n) return { tipo: 'nota', itens: [n] }; }
   const linhas = texto.split(/\r?\n/).map((l) => l.replace(/\s+/g, ' ').trim()).filter(Boolean);
   const re = new RegExp(`^${DATA}\\s+(.+?)\\s+(${VALOR})$`, 'i');
-  const compras = [];
-  for (const l of linhas) {
+  const compras = [], temSaldo = linhas.some((l) => /\bvalor\b.*\bsaldo\b/i.test(l) && !/\d,\d{2}/.test(l));
+  for (const [n, l] of linhas.entries()) {
+    // Em alguns PDFs a descrição de duas linhas fica acima e abaixo da linha da data: o nome vem da linha de cima.
+    const solta = temSaldo && /^(\d{2}\/\d{2}\/\d{4}) ((?:[-−–+] ?)?R\$.*)$/.exec(l), acima = linhas[n - 1] || '';
+    const saldo = temSaldo && linhaComSaldo(solta && !/\d,\d{2}|^data\b/i.test(acima) ? `${solta[1]} ${acima} ${solta[2]}` : l); if (saldo) { compras.push(saldo); continue; }
     const conta = linhaDeConta(l); if (conta) { compras.push(conta); continue; }
     const cartao = linhaDeCartao(l);
     if (cartao) { if (cartao.valor) compras.push(cartao); continue; }
@@ -71,7 +96,7 @@ export function interpretar(texto, { hoje }) {
   }
   if (compras.length >= 2 || (compras.length === 1 && linhas.length <= 3)) {
     for (const c of compras) if (c.conta && c.valor < 0 && !/cofrinho/i.test(c.motivo) && compras.some((x) => x.marcar && x.desc === c.desc)) c.motivo = 'Parece devolução de uma compra deste extrato: marque para abater.';
-    return { tipo: compras.some((c) => c.conta) ? 'extrato' : 'fatura', itens: compras };
+    return compras.some((c) => c.conta) ? { tipo: 'extrato', ...semEstornos(compras) } : { tipo: 'fatura', itens: compras };
   }
   const nota = lerNota(linhas, hoje);
   if (nota) return { tipo: 'nota', itens: [nota] };
