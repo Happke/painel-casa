@@ -367,3 +367,27 @@ test('conta do primeiro dia útil: a data anda, o mês da conta não', () => {
   assert.deepEqual(t('p2', '2026-12-30'), [['2026-12-01', '2026-12', 300000]]); assert.deepEqual(t('p2', '2027-01-10'), [['2027-01-04', '2027-01', 300000]]);
   assert.deepEqual(t('nos', '2026-12-30'), [['2027-01-04', '2027-01', 300000]]); assert.deepEqual(t('p1', '2026-12-30'), []);
 });
+test('ressarcimento de saúde: um só pede cada despesa, limite por mês, divisão e repetidas', () => {
+  const g = (desc, valor, data, dono, mais = {}) => ({ k: 'gasto', cat: 'Saúde', desc, valor, data, dono, ...mais }), pt = (id, por, valor, sit = 'pedido', mes = '2030-01') => ({ id, por, valor, sit, mes });
+  const itens = { a: g('Clinica Boa Vida', 100000, '2030-01-05', 'p1'), b: g('PIX CLINICA BOA VIDA LTDA', 100000, '2030-01-07', 'aberto', { portador: 'p2' }), c: g('Farmacia X', 5000, '2030-01-09', 'casal'), m: { ...g('Mercado', 100, '2030-01-01', 'p1'), cat: 'Alimentação' }, f: { k: 'fixa', cat: 'Saúde', desc: 'Conta Y', dono: 'p1', valor: 9000, dia: 3 }, pg: { k: 'pago', conta: 'f', mes: '2030-01', valor: 9000 }, ressconf: { k: 'ressconf', limites: { p1: 70000, p2: null }, divide: {} } }, d = { itens };
+  const de = (id) => C.despesasSaude(d).find((x) => x.id === id);
+  assert.deepEqual(C.despesasSaude(d).map((x) => [x.id, x.de, x.tipo, x.data]), [['c', 'casal', 'Farmácia', '2030-01-09'], ['b', 'p2', 'Despesa de saúde', '2030-01-07'], ['a', 'p1', 'Despesa de saúde', '2030-01-05'], ['pg', 'p1', 'Despesa de saúde', '2030-01-03']]);
+  assert.deepEqual(C.saudeParecidas(de('a'), C.despesasSaude(d)).map((x) => x.id), ['b']);
+  assert.deepEqual(C.impedeRessarc(d, de('a'), pt('1', 'p1', 80000)), { motivo: 'limite', cabe: 70000 }); assert.equal(C.impedeRessarc(d, de('a'), pt('1', 'p1', 70000)), null);
+  itens.ress_a = { k: 'ressarc', de: 'p1', valor: 100000, data: '2030-01-05', partes: [pt('1', 'p1', 60000)] };
+  assert.deepEqual(C.impedeRessarc(d, de('a'), pt('2', 'p2', 1000)), { motivo: 'outro', por: 'p1' }); assert.deepEqual(C.impedeRessarc(d, de('a'), pt('2', 'p1', 1000, 'pedido', '2030-02')), { motivo: 'dividir' });
+  assert.equal(C.impedeRessarc(d, de('a'), pt('1', 'p1', 65000)), null); // corrigir o próprio pedido não conta em dobro
+  assert.deepEqual(C.impedeRessarc(d, de('c'), pt('3', 'p1', 5000, 'pedido', '2030-01')), null); assert.equal(C.impedeRessarc(d, de('c'), pt('3', 'p2', 5000)), null);
+  itens.ressconf.divide.p1 = true; assert.equal(C.impedeRessarc(d, de('a'), pt('2', 'p1', 40000, 'pedido', '2030-02')), null); assert.deepEqual(C.impedeRessarc(d, de('a'), pt('2', 'p1', 40001, 'pedido', '2030-02')), { motivo: 'despesa', cabe: 40000 });
+  const l = C.limiteRessarc(d, 'p1', '2030-01'); assert.deepEqual([l.usado, l.livre, l.esperando], [60000, 10000, 60000]); assert.equal(C.limiteRessarc(d, 'p2', '2030-01').livre, null);
+  itens.ress_a.partes[0].sit = 'negado'; assert.equal(C.impedeRessarc(d, de('a'), pt('2', 'p2', 1000)), null); assert.equal(C.limiteRessarc(d, 'p1', '2030-01').usado, 0);
+  itens.ress_a.partes[0].sit = 'pedido'; itens.a = { k: 'gasto', x: true }; assert.equal(de('a').por, 'p1'); // apagar o lançamento não solta o pedido
+  assert.equal(C.planejaEntrada(d, { ressconf: { k: 'ressconf', limites: { p1: 1 } } }, true).regs.length, 0);
+});
+test('despesa de um descontada na folha do outro: aparece em quem pagou e não mexe em nenhum total', () => {
+  const b = { config: { k: 'config', inicios: { p1: 10, p2: 1, nos: 10 } }, r: { k: 'receita', dono: 'p1', valor: 500000, dia: 10, desc: 'R' }, d: { k: 'desconto', dono: 'p1', valor: 30000, dia: 10, desc: 'Plano' } }, com = { ...b, e: { k: 'emfolha', dono: 'p2', pagador: 'p1', valor: 10000, dia: 10, desc: 'Plano de p2', cat: 'Saúde' } };
+  for (const visao of ['p1', 'p2', 'nos']) assert.deepEqual(C.calcular({ itens: com }, { visao, dataRef: '2030-01-15', hoje: '2030-01-15' }).totais, C.calcular({ itens: b }, { visao, dataRef: '2030-01-15', hoje: '2030-01-15' }).totais);
+  const pg = { ...com, p1: { k: 'pago', conta: 'r', mes: '2029-12', valor: 480000 }, p2: { k: 'pago', conta: 'd', mes: '2029-12', valor: 30000 }, p3: { k: 'pago', conta: 'r', mes: '2030-01', valor: 1 } }; assert.deepEqual(C.contracheques({ itens: pg }, 'p1').map((m) => [m.mes, m.liquido]), [['2029-12', 450000]]); assert.equal(C.contracheques({ itens: pg }, 'p2').length, 0);
+  const r = C.resumoCasal({ itens: com }, { dataRef: '2030-01-15', hoje: '2030-01-15' }), r0 = C.resumoCasal({ itens: b }, { dataRef: '2030-01-15', hoje: '2030-01-15' });
+  assert.deepEqual([r.peloOutro, r.naFolha.length], [{ p1: 10000, p2: 0 }, 1]); assert.deepEqual([r.total, r.receita], [r0.total, r0.receita]);
+});

@@ -89,3 +89,4 @@ td small{display:block;color:var(--leve)}
 .e-dentro{color:var(--vd-x)}.e-perto{color:var(--am-x)}.e-passou{color:var(--vm-x)}.e-semmedia,.e-pontual,.e-regular{color:var(--leve);font-weight:400}.dentro{padding:0 0 12px 34px}.pz{display:flex;gap:16px;align-items:center;margin-bottom:6px}.pz .pizza{width:112px;flex:none;margin:0}.pz p{margin:0 0 4px}
 .centro{text-align:center}
 .dois>*{min-width:0}
+.ress{min-width:0}.ress p{margin:6px 0}.trilho.cheio{background:var(--suave);border:0;border-radius:6px;overflow:hidden}.item small.ress-pedido{color:var(--am-x);font-weight:600}.item small.ress-recebido{color:var(--vd-x);font-weight:600}.item small.ress-negado{color:var(--vm-x)}
