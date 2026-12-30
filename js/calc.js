@@ -87,11 +87,11 @@ export function ocorrencias(item, ini, fim, diaPadrao, pagos = {}) {
   return fica(saida);
 }
 
-const passaFiltro = (dono, filtro) => filtro === 'tudo' || (filtro === 'casal' ? dono === 'casal' : dono !== 'casal');
+const passaFiltro = (dono, filtro) => filtro === 'tudo' || (filtro === 'casal' ? dono === 'casal' : dono === 'p1' || dono === 'p2');
 
 /** Quais pessoas já usam o painel (têm algum gasto, conta ou receita própria). */
 export function pessoasAtivas(dados) {
-  const usa = (p) => Object.values(dados.itens).some((i) => !i.x && i.dono === p && ['receita', 'desconto', 'fixa', 'media', 'gasto', 'dia'].includes(i.k));
+  const usa = (p) => Object.values(dados.itens).some((i) => !i.x && i.dono === p && !i.cartao && ['receita', 'desconto', 'fixa', 'media', 'gasto', 'dia'].includes(i.k)) // compra importada de fatura (cartao) não prova uso;
   const a = ['p1', 'p2'].filter(usa);
   return a.length ? a : ['p1'];
 }
@@ -103,7 +103,7 @@ function diasConcretizados(dados, visao, hoje) {
   const por = Object.fromEntries(pessoas.map((p) => [p, new Set()]));
   for (const i of Object.values(dados.itens)) {
     if (i.x || !(i.k === 'dia' || (i.k === 'gasto' && i.data < hoje))) continue;
-    for (const p of pessoas) if (i.dono === p || i.dono === 'casal') por[p].add(i.data);
+    for (const p of pessoas) if (i.dono === p || i.dono === 'casal' || (visao === 'nos' && !pessoas.includes(i.dono))) por[p].add(i.data);
   }
   return (d) => pessoas.every((p) => por[p].has(d));
 }
@@ -115,9 +115,11 @@ export function medias(dados, visao, ciclo, hoje) {
   const gastos = vivos(dados, 'gasto');
   const anteriores = [];
   if (cfg.inicio) {
-    let c = cicloDe(cfg.inicios[visao], cfg.inicio);
+    // historico: faturas antigas importadas por inteiro desde essa data; seus ciclos já entram completos na média.
+    const antigo = (c) => cfg.historico && c.ini >= cfg.historico && c.fim < cfg.inicio;
+    let c = cicloDe(cfg.inicios[visao], cfg.historico && cfg.historico < cfg.inicio ? cfg.historico : cfg.inicio);
     while (c.fim < ciclo.ini && c.fim < hoje && anteriores.length < 240) {
-      if (diasDoCiclo(c).every(feito)) anteriores.push(c);
+      if (antigo(c) || (c.fim >= cfg.inicio && diasDoCiclo(c).every(feito))) anteriores.push(c);
       c = cicloDe(cfg.inicios[visao], somaDias(c.fim, 1));
     }
   }
@@ -138,7 +140,7 @@ export function medias(dados, visao, ciclo, hoje) {
   const grupo = (e) => `${e.dono}|${e.cat}`;
   for (const e of mapa.values()) if (!e.de) mesesCat.set(grupo(e), Math.max(mesesCat.get(grupo(e)) || 0, e.meses));
   const contam = (e) => (e.de ? anteriores.filter((c) => c.fim >= e.de) : anteriores);
-  for (const g of gastos) if (anteriores.some((c) => g.data >= c.ini && g.data <= c.fim)) { const e = pega(g); if (contam(e).some((c) => g.data >= c.ini && g.data <= c.fim)) e.real += g.valor; }
+  for (const g of gastos) if (!g.pontual && anteriores.some((c) => g.data >= c.ini && g.data <= c.fim)) { const e = pega(g); if (contam(e).some((c) => g.data >= c.ini && g.data <= c.fim)) e.real += g.valor; }
   return [...mapa.values()].map((e) => { const n = contam(e).length, meses = e.de ? e.meses : mesesCat.get(grupo(e)) || 0; return { cat: e.cat, dono: e.dono, local: e.local, suporta: e.suporta, ciclosReais: n, media: Math.round((e.base * meses + e.real) / Math.max(1, meses + n)) }; });
 }
 
@@ -196,7 +198,13 @@ export function resumoCasal(dados, { dataRef, hoje }) {
     receita.pessoas = { p1: { renda: rd.p1, previsto: pv, caberia: pg, pagou: ef, diferenca: ef - pg, destinou: razao(ef, rd.p1), destinaria: razao(pv, rd.p1) },
       p2: { renda: rd.p2, previsto: total.previsto - pv, caberia: total.base - pg, pagou: total.base - ef, diferenca: pg - ef, destinou: razao(total.base - ef, rd.p2), destinaria: razao(total.previsto - pv, rd.p2) } };
   }
-  return { cfg, ciclo, linhas, grupos, total, receita };
+  // Despesa individual de um que o outro pagou: quanto cada pessoa pagou pela outra no ciclo.
+  const peloOutro = { p1: 0, p2: 0 };
+  for (const g of vivos(dados, 'gasto')) if ((g.dono === 'p1' || g.dono === 'p2') && g.data >= ciclo.ini && g.data <= ciclo.fim) {
+    const p1 = pagoPorP1(g.valor, g); if (p1 === null) continue;
+    if (g.dono === 'p2') peloOutro.p1 += p1; else peloOutro.p2 += g.valor - p1;
+  }
+  return { cfg, ciclo, linhas, grupos, total, receita, peloOutro };
 }
 /** Despesas do casal (contas, médias e gastos) que ainda não têm local. Contas suspensas ou quitadas ficam de fora. */
 export const semLocal = (dados) => Object.entries(dados.itens).filter(([, i]) => !i.x && i.dono === 'casal' && ['fixa', 'media', 'gasto'].includes(i.k) && !LOCAIS.includes(i.local) && (!i.status || i.status === 'ativa')).map(([id, i]) => ({ ...i, id }));
@@ -305,5 +313,11 @@ export function lerLista(texto, { dono, ciclo, hoje, catPadrao = 'Outros', forma
   });
   return { gastos, erros };
 }
+/** Nome da loja reduzido às primeiras letras, para juntar "IFD*LOJA X LA" e "IFD*LOJA X LANCH". */
+export const chaveLoja = (desc) => { const t = String(desc).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase(), l = t.replace(/[^a-z]/g, '').slice(0, 18); return l || t.trim(); };
+const GENERICAS = new Set('assinatura plano celular telefone internet seguro mercado cartao conta parcela mensalidade anual mensal pagamento servico servicos casa para com'.split(' '));
+const palavras = (t) => String(t).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().split(/[^a-z]+/).filter((p) => p.length > 2);
+/** Conta fixa já cadastrada que uma linha de fatura parece repetir: palavra própria do nome em comum e valor próximo. */
+export const pareceFixa = (dados, i) => { const l = palavras(i.desc); return vivos(dados, 'fixa').find((f) => (!f.status || f.status === 'ativa') && Math.abs(f.valor - i.valor) <= f.valor * 0.25 && palavras(f.desc).some((n) => !GENERICAS.has(n) && l.some((p) => p === n || (n.length > 3 && p.startsWith(n))))); };
 export const mesmaCompra = (a, b) => a.data === b.data && a.valor === b.valor && a.desc.trim().toLowerCase() === b.desc.trim().toLowerCase();
 

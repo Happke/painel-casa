@@ -22,7 +22,19 @@ function dataDe(d, m, a, hoje) {
   return dataValida(iso) && iso >= '2000' && +iso.slice(0, 4) <= +hoje.slice(0, 4) + 1 ? iso : null;
 }
 
-const NAO_E_COMPRA = /pagamento (recebido|efetuado|em|da fatura|de fatura|on ?line)|pagto|obrigad|saldo (anterior|da fatura|financiado|total|do dia)|total (da|desta|de|a)|limite|valor total|^saldo|^total|subtotal/;
+const NAO_E_COMPRA = /pagamento (recebido|efetuado|em|da fatura|de fatura|on ?line)|pagto|obrigad|saldo (anterior|da fatura|financiado|total|do dia)|total (da|desta|de|a)|limite|valor total|^pagamento$|^encargos|^anuidade|\bjuros\b|^multa( |$)|credito rotativo|^iof (rotativo|de financ|financ|atraso|adicional)|parcelamento (de|da) fatura|^saldo|^total|subtotal/;
+
+/** Fatura exportada em planilha: "dd/mm/aaaa;hh:mm;loja;R$ 1,00;portador;…" ou "aaaa-mm-dd;loja .CIDADE UF;"1,00";categoria;final". */
+function linhaDeCartao(l) {
+  let m = /^(\d{2})\/(\d{2})\/(\d{4});\d{2}:\d{2};([^;]+);R\$ ?(-?[\d.]*\d,\d{2});([^;]*);/.exec(l), data, desc, valor, portador = null;
+  if (m) { data = `${m[3]}-${m[2]}-${m[1]}`; desc = m[4]; valor = lerValor(m[5]); portador = m[6].trim(); } else {
+    m = /^(\d{4}-\d{2}-\d{2});"?([^;"]+)"?;"?(-?[\d.]*\d,\d{2})"?;[^;]*;\d*$/.exec(l); if (!m) return null;
+    data = m[1]; desc = m[2].replace(/ \.[^.]*$/, ''); valor = lerValor(m[3]);
+  }
+  if (!dataValida(data) || valor === null) return null;
+  desc = desc.replace(/\s+/g, ' ').trim();
+  return { data, desc, valor, portador, marcar: !NAO_E_COMPRA.test(semAcento(desc)) };
+}
 
 export function interpretar(texto, { hoje }) {
   if (/<STMTTRN>/i.test(texto)) return { tipo: 'extrato', itens: lerOfx(texto) };
@@ -31,6 +43,8 @@ export function interpretar(texto, { hoje }) {
   const re = new RegExp(`^${DATA}\\s+(.+?)\\s+(${VALOR})$`, 'i');
   const compras = [];
   for (const l of linhas) {
+    const cartao = linhaDeCartao(l);
+    if (cartao) { if (cartao.valor) compras.push(cartao); continue; }
     const csv = /^"?(\d{4}-\d{2}-\d{2})"?[,;]"?(.+?)"?[,;]"?(-?\d+(?:\.\d{1,2})?)"?$/.exec(l); // planilha exportada do banco
     if (csv && dataValida(csv[1])) {
       const v = Math.round(Number(csv[3]) * 100);

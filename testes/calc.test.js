@@ -137,3 +137,23 @@ test('estorno não gera percentual enganoso e despesa sem anotação é contada'
   const t = C.resumoCasal(base({ a: { ...g('2026-12-22', 10000, 'casal'), quem: 'p1' }, b: { ...g('2026-12-22', -5000, 'casal'), quem: 'p2' }, c: g('2026-12-22', 100, 'casal'), d: g('2026-12-22', -100, 'casal') }, comLocais), op('nos')).total;
   assert.equal(t.pctEfetivo, null); assert.equal(t.qtdSemQuem, 2);
 });
+test('compra a classificar conta só no conjunto; faturas antigas formam a média; pontual fica fora', () => {
+  const it = { a: { ...g('2026-12-22', 1000, 'aberto'), cartao: true }, h1: { ...g('2026-10-01', 3000, 'aberto'), cartao: true }, h2: { ...g('2026-11-01', 6000, 'p1'), cartao: true }, h3: { ...g('2026-12-01', 90000, 'p2'), pontual: true, cartao: true }, h4: { ...g('2026-09-10', 5000, 'p1'), cartao: true } };
+  const d = base(it, { ...comLocais, historico: '2026-09-21' }), t = (v) => C.calcular(d, op(v)).totais;
+  assert.deepEqual([t('p1').real, t('p2').real, t('nos').real], [0, 0, 1000]);
+  assert.deepEqual([t('p1').media, t('nos').media], [2000, 3000]);
+  assert.deepEqual(C.pessoasAtivas(d), ['p1']); assert.equal(C.calcular(d, op('nos')).calendario[1].concretizado, true);
+  assert.equal(C.calcular(d, { ...op('nos'), filtro: 'individual' }).totais.real, 0);
+});
+test('despesa individual paga pelo outro', () => {
+  const r = C.resumoCasal(base({ a: { ...g('2026-12-22', 1000, 'p2'), quem: 'p1' }, b: { ...g('2026-12-22', 500, 'p1'), quem: 'p1' } }), op('nos'));
+  assert.deepEqual(r.peloOutro, { p1: 1000, p2: 0 }); assert.equal(r.total.pago, 0);
+});
+test('nome da loja e conta fixa reconhecida', () => {
+  assert.equal(C.chaveLoja('IFD*XIS DO JOSE MODELO LA'), C.chaveLoja('IFD*XIS DO JOSÉ MODELO LANCH')); assert.equal(C.chaveLoja('99*'), '99*');
+  const d = base({ f: { k: 'fixa', u: 1, dono: 'p1', desc: 'Streaming Modelo', valor: 5000, dia: 3 } });
+  assert.ok(C.pareceFixa(d, { desc: 'STREAMING*MOD', valor: 5500 })); assert.ok(!C.pareceFixa(d, { desc: 'STREAMING*MOD', valor: 9000 }));
+  const c = base({ n: { k: 'fixa', u: 1, dono: 'p1', desc: 'Assinatura Modelo', valor: 5000, dia: 3 }, t: { k: 'fixa', u: 1, dono: 'p1', desc: 'ABC celular', valor: 5000, dia: 3 }, s: { k: 'fixa', u: 1, dono: 'p1', desc: 'Mercado seguro', valor: 9000, dia: 3 } });
+  assert.ok(C.pareceFixa(c, { desc: 'MODELO.COM', valor: 5000 })); assert.ok(C.pareceFixa(c, { desc: 'ABC SA', valor: 5100 })); assert.ok(!C.pareceFixa(c, { desc: 'SUPERMERCADO X', valor: 9000 }));
+  assert.notEqual(C.chaveLoja('MERCADOLIVRE*LOJAA'), C.chaveLoja('MERCADOLIVRE*LOJAB'));
+});
