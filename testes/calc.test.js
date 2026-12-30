@@ -197,3 +197,19 @@ test('compra dividida: soma igual, e a original ainda é reconhecida quando o ex
   assert.equal(C.planejaEntrada(dados, { z: novo }, true).repetidas.length, 1); assert.equal(C.planejaEntrada(dados, { a: novo }, true).mantidos.length, 1);
   assert.equal(C.divide(m, [{ valor: 99 }])[0].tot, 10000);
 });
+test('regra por nome de loja: sugere pelo dono do cartão, sem confundir nomes parecidos', () => {
+  const rs = [{ k: 'regra', loja: 'nome:a', nomes: ['=77', '77app', 'corre'], exceto: ['77 pay', 'corre one'], para: 'titular' }, { k: 'regra', loja: 'nome:b', nomes: ['bicho'], para: 'casal|l1', cat: 'Casa' }, { k: 'regra', loja: 'antiga', para: 'p1' }];
+  const s = (desc, x = {}) => C.sugestaoDe({ desc, portador: 'p2', ...x }, rs);
+  assert.deepEqual(['77*', '77', 'DL*CORRERIDES', '77 PAY SOCIEDADE', 'CORRE *ONE', 'LOJA 77', 'Bicho Centro', 'socorre'].map((d) => s(d)), ['p2', 'p2', 'p2', '', '', '', 'casal|l1', '']);
+  assert.equal(s('Outra', { sug: 'p1' }), 'p1'); assert.equal(s('77*', { sug: 'casal|l1', portador: 'p1' }), 'p1');
+});
+test('recomeço da classificação: só até a data, guarda o que foi explicado e nunca vence escolha posterior', () => {
+  const g = (desc, u, x = {}) => ({ k: 'gasto', desc, u, data: '2026-10-01', valor: 100, cat: 'Outros', dono: 'casal', local: 'l1', portador: 'p1', quem: 'p2', cartao: true, man: true, sug: 'p1', ...x });
+  const itens = { r1: { k: 'regra', u: 30, loja: 'nome:a', nomes: ['onibus'], para: 'titular', cat: 'Passagens', fixaCat: true }, r2: { k: 'regra', u: 5, loja: 'velha', para: 'p1' }, r3: { k: 'regra', u: 25, loja: 'nova', para: 'p1' },
+    a: g('Loja', 10), b: g('Loja', 21), c: g('Onibus sul', 10), d: g('Curso', 10), e: g('Digitado', 10, { cartao: undefined }), f: g('Ja aberta', 10, { dono: 'aberto', local: undefined }) };
+  const m = { ate: 20, firmes: { d: { para: 'p2', cat: 'Educação' } } }, r = C.recomeco({ itens }, m);
+  assert.deepEqual([r.compras.map((x) => x.id), r.regras.map((x) => x.id)], [['a', 'c', 'd'], ['r2']]);
+  const [a, c, d] = r.compras.map((x) => x.depois); assert.deepEqual([a.dono, a.local, a.man, a.quem, a.sug, a.u, c.cat, d.dono, d.cat, d.man], ['aberto', undefined, undefined, 'p1', 'p1', 21, 'Passagens', 'p2', 'Educação', true]);
+  for (const x of r.compras) itens[x.id] = x.depois; assert.equal(C.recomeco({ itens }, m).compras.length, 0);
+  assert.equal(C.planejaEntrada({ itens: { z: { k: 'regra', u: 5, loja: 'x', para: 'feito' } } }, { z: { k: 'regra', loja: 'x', para: 'pendente' } }, true).regs.length, 0);
+});

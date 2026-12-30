@@ -1,8 +1,8 @@
 // Parte reservada: os descontos em folha e as dívidas individuais de cada pessoa só abrem com a senha do dono.
 // No cofre comum fica cada registro reservado já trancado ("selado") e a soma dos descontos por ciclo ("somadesc")
 // e as amortizações já pagas, sem nome nem saldo ("amort").
-import * as K from './cofre.js?v=11';
-import { config, ocorrencias, somaDias, cicloDe, ehParcela } from './calc.js?v=11';
+import * as K from './cofre.js?v=12';
+import { config, ocorrencias, somaDias, cicloDe, ehParcela } from './calc.js?v=12';
 
 const PESSOAS = ['p1', 'p2'];
 

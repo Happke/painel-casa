@@ -1,8 +1,8 @@
-import * as C from './calc.js?v=11';
-import * as K from './cofre.js?v=11';
-import * as R from './reserva.js?v=11';
-import { origem, lerNuvem, gravarNuvem, codigoDe, linkPessoal } from './nuvem.js?v=11';
-import { interpretar, sugerirCategoria, textoDoArquivo } from './leitura.js?v=11';
+import * as C from './calc.js?v=12';
+import * as K from './cofre.js?v=12';
+import * as R from './reserva.js?v=12';
+import { origem, lerNuvem, gravarNuvem, codigoDe, linkPessoal } from './nuvem.js?v=12';
+import { interpretar, sugerirCategoria, textoDoArquivo } from './leitura.js?v=12';
 
 const { reais, lerValor, lista } = C;
 const TRANCA_MIN = 15;
@@ -345,8 +345,8 @@ async function buscaCaixa() {
 }
 const novosDaCaixa = () => (S.chegou || []).filter((e) => { const r = S.dados.itens[`receb_${e.id}`]; return !r || r.x; });
 const NOMES = { config: 'Ajustes', receita: 'Receita', desconto: 'Desconto', fixa: 'Conta fixa', media: 'Média', dia: 'Dia sem gasto', pago: 'Pagamento', atrasado: 'Atrasado', divida: 'Dívida', regra: 'Regra de loja', gasto: 'Gasto' };
-const planoDe = (e) => { try { return C.planejaEntrada(S.dados, e.itens, true); } catch { return null; } };
-const resumoPlano = (p) => JSON.stringify([p.regs, p.duvidas, p.repetidas.length, p.mantidos.length]);
+const planoDe = (e) => { try { const { [RECOMECO]: _, ...itens } = e.itens, p = C.planejaEntrada(S.dados, itens, true), r = planoRecomeco(e); return { ...p, rec: r && r.compras.length + r.regras.length ? r : null, marca: r }; } catch { return null; } };
+const resumoPlano = (p) => JSON.stringify([p.regs, p.duvidas, p.repetidas.length, p.mantidos.length, p.rec]);
 async function respondeEnvio(e, sim, visto, extras = []) {
   const s = S, reg = { id: `receb_${e.id}`, k: 'recebido', sim, em: C.hojeLocal() };
   avisa('Conferindo com a planilha…', 0);
@@ -356,7 +356,8 @@ async function respondeEnvio(e, sim, visto, extras = []) {
   if (!sim) { grava(reg); avisa('Recusado. Nada entrou no painel. Dá para rever em Ajustes.', 7000); return; }
   const p = planoDe(e);
   if (!p || resumoPlano(p) !== visto) { desenha(); avisa('O painel mudou nesse meio-tempo. Confira o resumo de novo.', 8000); return; }
-  grava(...p.regs, ...p.duvidas.filter(([id]) => extras.includes(id)).map(([, r]) => r), reg); avisa('Incluído no painel.');
+  const rec = p.marca && aplicaRecomeco(p.marca);
+  grava(...(rec ? [rec] : []), ...p.regs, ...p.duvidas.filter(([id]) => extras.includes(id)).map(([, r]) => r), reg); avisa('Incluído no painel.');
 }
 const duvidasMarcadas = {}; // as marcas sobrevivem a um redesenho da tela
 function folhaCaixa() {
@@ -371,12 +372,13 @@ function folhaCaixa() {
     const duv = p.duvidas.map(([id, r, g]) => ({ id, r, g, c: (duvidasMarcadas[`${e.id}:${id}`] ||= h('input', { type: 'checkbox' })) }));
     const gastos = p.novos.map(([, r]) => r).filter((r) => r.k === 'gasto'), outros = p.novos.length - gastos.length;
     return h('section', { class: 'folha' }, h('h2', {}, `Chegou da conversa: ${e.titulo}`),
-      h('p', {}, [gastos.length > 0 && `${n(gastos.length, 'gasto novo', 'gastos novos')}, ${reais(gastos.reduce((a, g) => a + g.valor, 0))}`, n(outros, 'outro registro novo', 'outros registros novos'), n(p.retirados.length, 'registro a retirar', 'registros a retirar')].filter(Boolean).join('; ') || (p.alterados.length || p.duvidas.length ? '' : 'Nada novo: tudo isto já está no painel.')),
+      h('p', {}, [gastos.length > 0 && `${n(gastos.length, 'gasto novo', 'gastos novos')}, ${reais(gastos.reduce((a, g) => a + g.valor, 0))}`, n(outros, 'outro registro novo', 'outros registros novos'), n(p.retirados.length, 'registro a retirar', 'registros a retirar')].filter(Boolean).join('; ') || (p.alterados.length || p.duvidas.length || p.rec ? '' : 'Nada novo: tudo isto já está no painel.')),
+      p.rec?.compras.length > 0 && h('p', {}, h('strong', {}, 'Recomeça a classificação. '), `${p.rec.compras.length} ${p.rec.compras.length === 1 ? 'compra já classificada volta' : 'compras já classificadas voltam'} para “a classificar”, com a sugestão pronta. Valores e datas não mudam, e dá para desfazer em Classificar compras. Depois disso, vale sempre o que vocês marcarem.`),
       p.alterados.length > 0 && h('div', {}, h('p', {}, h('strong', {}, `Muda o que já está no painel (${p.alterados.length}):`)), h('ul', { class: 'peq' }, p.alterados.map(([, a, d]) => h('li', {}, mostraDetalhe(a) && mostraDetalhe(d) ? `${NOMES[d.k]} ${nome(a) || nome(d)}: ${muda(a, d)}` : linha(d))))),
       duv.length > 0 && h('div', {}, h('p', {}, h('strong', {}, `Podem ser repetidas (${duv.length}). `), 'Marque só as que são outra compra; as desmarcadas não entram.'), duv.map(({ r, g, c }) => h('label', { class: 'marca' }, c, h('span', {}, `${curta(r.data)} · ${r.desc}: ${reais(r.valor)}. `, h('small', { class: 'leve' }, `Já existe em ${curta(g.orig || g.data)}: ${g.desc}${g.forma ? `, ${g.forma}` : ''}.`))))),
       (p.repetidas.length > 0 || p.mantidos.length > 0) && h('p', { class: 'peq leve' }, [n(p.repetidas.length, 'compra já lançada não será repetida', 'compras já lançadas não serão repetidas'), n(p.mantidos.length, 'registro que vocês já classificaram ou apagaram fica como está', 'registros que vocês já classificaram ou apagaram ficam como estão')].filter(Boolean).join('; ')),
       p.novos.length + p.retirados.length > 0 && h('details', {}, h('summary', {}, 'Ver tudo antes de incluir'), h('ul', { class: 'peq' }, p.novos.map(([, r]) => h('li', {}, linha(r))), p.retirados.map(([, r]) => h('li', {}, `Retira: ${linha(r)}`)))),
-      h('div', { class: 'linha' }, h('button', { class: 'forte', onclick: () => respondeEnvio(e, true, visto, duv.filter((x) => x.c.checked).map((x) => x.id)) }, p.regs.length + duv.length ? 'Incluir no painel' : 'Entendi'), p.regs.length + duv.length > 0 && h('button', { onclick: () => respondeEnvio(e, false) }, 'Recusar')));
+      h('div', { class: 'linha' }, h('button', { class: 'forte', onclick: () => respondeEnvio(e, true, visto, duv.filter((x) => x.c.checked).map((x) => x.id)) }, p.regs.length + duv.length || p.rec ? 'Incluir no painel' : 'Entendi'), (p.regs.length + duv.length > 0 || p.rec) && h('button', { onclick: () => respondeEnvio(e, false) }, 'Recusar')));
   });
 }
 function folhaCodigo() {
@@ -497,7 +499,8 @@ function perguntaSimilares(base, v, aplica, livre = () => true) {
   () => { const m = new Set(linhas.filter((l) => l.c.checked).map((l) => l.g.id)); if (!m.size) return 'Marque alguma, ou toque em Cancelar.'; aplica(m); }, { rotulo: 'Aplicar às marcadas' });
 }
 function telaClassificar() {
-  const todas = Object.entries(S.dados.itens).filter(([, g]) => g.k === 'gasto' && !g.x && (verTodas || g.dono === 'aberto')).map(([id, g]) => ({ ...g, id }));
+  const regrasNome = lista(S.dados, 'regra');
+  const todas = Object.entries(S.dados.itens).filter(([, g]) => g.k === 'gasto' && !g.x && (verTodas || g.dono === 'aberto')).map(([id, g]) => ({ ...g, id, sug: C.sugestaoDe(g, regrasNome), rg: !!C.regraDeNome(regrasNome, g.desc) }));
   for (const id of rascunho.keys()) if (!vale(id)) rascunho.delete(id);
   const atual = (g) => rascunho.get(g.id)?.v ?? paraDe(g), marca = (l, v) => { for (const g of l) if (v === paraDe(g)) rascunho.delete(g.id); else rascunho.set(g.id, { v, u: g.u }); };
   const comum = (l, f) => { const v = f(l[0]); return l.every((g) => f(g) === v) ? v : '*'; };
@@ -508,19 +511,22 @@ function telaClassificar() {
   const abertasAntes = telaClassificar.abertas ||= new Set();
   const dobra = (ch, titulo, dentro) => { const c = h('div'), enche = () => { if (!c.firstChild) c.append(...[dentro()].flat(3)); }, d = h('details', { open: abertasAntes.has(ch), ontoggle: () => { if (d.open) { abertasAntes.add(ch); enche(); } else abertasAntes.delete(ch); } }, h('summary', {}, titulo), c); if (abertasAntes.has(ch)) enche(); return d; };
   const usaSug = (l) => { for (const g of l) if (g.sug && atual(g) === '') marca([g], g.sug); desenha(); };
-  const sugDe = (l) => { if (!l.some((g) => g.sug)) return null; const v = comum(l, (g) => g.sug || ''); return v === '*' ? 'Sugestão: varia conforme a compra' : `Sugestão: ${rotuloPara(v)}`; };
+  const sugDe = (l) => { if (!l.some((g) => g.sug)) return null; const v = comum(l, (g) => g.sug || ''); return v === '*' ? 'Sugestão: varia conforme a compra' : `${l.every((g) => g.rg) ? 'Pela sua regra' : 'Sugestão'}: ${rotuloPara(v)}`; };
   const salvar = () => {
     const mud = [...rascunho].filter(([id]) => vale(id)).map(([id, r]) => [id, r.v]), perdidas = rascunho.size - mud.length, regras = [];
     const tocadas = new Set(mud.map(([id]) => C.chaveLoja(S.dados.itens[id].desc))), porId = new Map(mud);
     // a escolha só vira regra da loja quando todas as compras já classificadas dela concordam
-    for (const l of junta(Object.entries(S.dados.itens).filter(([, g]) => g.k === 'gasto' && !g.x && tocadas.has(C.chaveLoja(g.desc))).map(([id, g]) => ({ ...g, id, para: porId.get(id) ?? paraDe(g) })).filter((g) => g.para), (g) => C.chaveLoja(g.desc))) { const v = comum(l, (g) => g.para), loja = C.chaveLoja(l[0].desc); if (v !== '*' && !C.lojaGenerica(l[0].desc)) regras.push({ id: `regra_${loja}`, k: 'regra', loja, para: v }); }
+    for (const l of junta(Object.entries(S.dados.itens).filter(([, g]) => g.k === 'gasto' && !g.x && tocadas.has(C.chaveLoja(g.desc))).map(([id, g]) => ({ ...g, id, para: porId.get(id) ?? paraDe(g) })).filter((g) => g.para), (g) => C.chaveLoja(g.desc))) { const v = comum(l, (g) => g.para), loja = C.chaveLoja(l[0].desc); if (v !== '*' && !C.lojaGenerica(l[0].desc) && !C.regraDeNome(regrasNome, l[0].desc)) regras.push({ id: `regra_${loja}`, k: 'regra', loja, para: v }); }
     rascunho = new Map();
     classifica(mud, ...regras);
     avisa(`${mud.length} ${mud.length === 1 ? 'compra classificada' : 'compras classificadas'}.${perdidas ? ` ${perdidas} mudaram no outro aparelho e ficaram como estão lá.` : ''}`);
   };
-  return [h('section', { class: 'folha' }, h('h2', {}, todas.length ? `${todas.length} ${todas.length === 1 ? 'compra' : 'compras'}${verTodas ? '' : ' a classificar'}: ${soma(todas)}` : 'Tudo classificado'), h('p', {}, 'Marque uma categoria inteira, uma loja ou uma compra só. A escolha da loja fica guardada para as próximas faturas. As sugestões são palpites pelo nome da loja e pela data: confira.'),
+  const porRegra = todas.filter((g) => g.rg && g.sug && atual(g) === '');
+  const ac = S.dados.itens[RECOMECO];
+  return [ac && !ac.x && ac.antes?.length > 0 && h('section', { class: 'folha' }, h('p', {}, `A classificação recomeçou em ${ac.antes.length} ${ac.antes.length === 1 ? 'compra' : 'compras'}. `, h('button', { onclick: desfazRecomeco }, 'Voltar às anteriores'))), h('section', { class: 'folha' }, h('h2', {}, todas.length ? `${todas.length} ${todas.length === 1 ? 'compra' : 'compras'}${verTodas ? '' : ' a classificar'}: ${soma(todas)}` : 'Tudo classificado'), h('p', {}, 'Marque uma categoria inteira, uma loja ou uma compra só. A escolha da loja fica guardada para as próximas faturas. As sugestões são palpites pelo nome da loja e pela data: confira.'),
     h('p', {}, h('button', { onclick: () => { verTodas = !verTodas; desenha(); } }, verTodas ? 'Ver só as que faltam' : 'Rever também as já classificadas')),
     verTodas && h('p', {}, h('small', { class: 'etq falta-cl' }, `? ${todas.filter((g) => g.dono === 'aberto').length} a classificar: ${soma(todas.filter((g) => g.dono === 'aberto'))}`)),
+    porRegra.length > 0 && h('p', {}, h('button', { onclick: () => usaSug(porRegra) }, `Usar minhas regras de loja (${porRegra.length}: ${soma(porRegra)})`)),
     todas.some((g) => g.sug && atual(g) === '') && h('p', {}, h('button', { onclick: () => usaSug(todas) }, 'Preencher tudo com as sugestões')), h('p', { class: 'peq leve' }, 'Até lá, cada uma já pesa no limite do dono do cartão ou da conta. Nada muda até você tocar em Salvar.')),
   rascunho.size > 0 && h('div', { class: 'salvar' }, h('button', { class: 'forte', onclick: salvar }, `Salvar ${rascunho.size} ${rascunho.size === 1 ? 'escolha' : 'escolhas'}`), h('button', { onclick: () => { rascunho = new Map(); desenha(); } }, 'Desfazer')),
   junta(todas, (g) => g.cat).map((lc) => h('section', { class: 'folha' }, h('h2', {}, `${lc[0].cat}: ${soma(lc)}`), campo('Todas desta categoria', seletor(lc, `Todas de ${lc[0].cat}`, desenha)), lc.some((g) => g.sug && atual(g) === '') && h('p', {}, h('button', { onclick: () => usaSug(lc) }, 'Usar as sugestões nesta categoria')),
@@ -620,6 +626,21 @@ function abreDia(data) {
       h('button', { class: 'forte', onclick: () => { dlg.close(); formGasto({ data }); } }, 'Lançar gasto'))));
 }
 
+/** Recomeço único da classificação. Vem num envio, vale com o mesmo toque dele e dá para desfazer. */
+const RECOMECO = 'recomeco_1';
+function planoRecomeco(e) {
+  const m = e.itens[RECOMECO], a = S.dados.itens[RECOMECO]; if (!m || (a && !a.x)) return null;
+  const regras = Object.fromEntries(Object.entries(e.itens).filter(([, r]) => r.k === 'regra' && r.nomes)); return { m, ...C.recomeco({ itens: { ...S.dados.itens, ...regras } }, m) };
+}
+function aplicaRecomeco(p) {
+  for (const x of p.compras) S.dados.itens[x.id] = x.depois;
+  for (const { id } of p.regras) S.dados.itens[id] = { k: 'regra', x: true, u: p.m.ate + 1 };
+  return { id: RECOMECO, k: 'regra', loja: 'recomeco:1', para: 'feito', ate: p.m.ate, desc: 'Recomeço da classificação', antes: p.compras.map(({ id, antes: { dono, local, suporta, cat, man, quem, vp1 } }) => ({ id, dono, local, suporta, cat, man, quem, vp1 })), regras: p.regras.map(({ id, antes: { u, ...r } }) => ({ ...r, id })) };
+}
+function desfazRecomeco() {
+  const a = S.dados.itens[RECOMECO], meu = ({ id }) => S.dados.itens[id]?.u === a.ate + 1, volta = a.antes.filter(meu), n = volta.length;
+  grava(...volta.map((v) => ({ ...S.dados.itens[v.id], ...v })), ...a.regras.filter(meu), { ...a, id: RECOMECO, antes: undefined, regras: undefined }); avisa(`${n} ${n === 1 ? 'compra voltou' : 'compras voltaram'} ao que era.${a.antes.length > n ? ' As que vocês mudaram depois ficaram como estão.' : ''}`, 7000);
+}
 /** Sinal de classificação das compras de cartão: cor e ícone próprios, diferentes das cores do calendário. */
 const deOnde = (g) => `${g.conta ? 'conta de' : 'cartão com'} ${nomeDono(g.portador)}`;
 const sinalDe = (g) => (g.dono === 'aberto' ? h('small', { class: 'etq falta-cl' }, '? a classificar') : g.cartao ? h('small', { class: 'etq ja-cl' }, '✓ classificada') : null);
@@ -705,7 +726,7 @@ function apagaGasto(g) {
 function formGasto(g) {
   const data = dt(g.data || C.hojeLocal()), valor = din(g.valor), desc = txt(g.desc), dono = escolhe(g.dono || donoPadrao(), opDonosGasto()), pontual = h('input', { type: 'checkbox', checked: !!g.pontual }), forma = txt(g.forma, { placeholder: 'cartão, Pix, dinheiro…' }), cat = catCampo(g.cat || ''), cc = camposCasal(g, dono, { quem: true, valor, padraoQuem: g.id ? '' : S.eu }), ress = h('input', { type: 'checkbox', checked: !!g.ress }), ressNo = h('label', { class: 'marca' }, ress, 'Já foi ressarcido: a despesa é de um, o outro pagou e recebeu de volta'), veRess = () => { ressNo.hidden = !['p1', 'p2'].includes(dono.value); };
   dono.addEventListener('change', veRess); veRess();
-  desc.addEventListener('change', () => { if (!cat.i.value && desc.value) cat.i.value = sugerirCategoria(desc.value, lista(S.dados, 'gasto')); });
+  desc.addEventListener('change', () => { if (!cat.i.value && desc.value) cat.i.value = C.regraDeNome(lista(S.dados, 'regra'), desc.value)?.cat || sugerirCategoria(desc.value, lista(S.dados, 'gasto')); });
   const fg = formulario(g.id ? 'Editar gasto' : 'Novo gasto', [h('div', { class: 'dois' }, campo('Valor (R$)', valor), campo('Data', data)), campo('Onde ou o quê', desc), campo('De quem é a despesa', dono), cc.no, ressNo, cat.no, campo('Forma de pagamento (opcional)', forma), h('label', { class: 'marca' }, pontual, 'Compra pontual: não entra na média dos próximos meses'), g.id && h('p', {}, h('button', { type: 'button', onclick: () => { fg.close(); formDividir(g); } }, 'Dividir em partes')), g.id && (g.parte || g.tot !== undefined) && h('p', { class: 'peq leve' }, g.parte ? 'É parte de uma compra dividida. Se excluir, o valor volta para a original.' : `Compra dividida; o total era ${reais(g.tot)}. Se excluir, as partes saem junto.`)], () => {
     const v = lerValor(valor.value); if (!v) return 'Confira o valor. Exemplo: 45,90'; if (!C.dataValida(data.value)) return 'Escolha a data.'; if (data.value > C.hojeLocal()) return 'A data está no futuro. Lance no dia em que gastar.'; if (!desc.value.trim()) return 'Escreva onde ou o que foi.';
     const x = cc.ler(); if (x.erro) return x.erro;
@@ -784,15 +805,15 @@ function colarLista() {
   }, { rotulo: 'Continuar' });
 }
 function revisar(itens, titulo, texto, erros = []) {
-  const jaTem = lista(S.dados, 'gasto'), hoje = C.hojeLocal(), donoG = escolhe(itens.length > 1 ? 'aberto' : donoPadrao(), opDonosGasto()), regras = new Map(lista(S.dados, 'regra').map((x) => [x.loja, x.para])), nomeP2 = C.config(S.dados).nomes.p2.toLowerCase(), forma = txt(itens.some((i) => i.conta) ? 'Conta' : '', { placeholder: 'cartão, Pix…' }), ini = C.cicloDe(C.config(S.dados).inicios[S.eu], hoje).ini;
+  const jaTem = lista(S.dados, 'gasto'), hoje = C.hojeLocal(), donoG = escolhe(itens.length > 1 ? 'aberto' : donoPadrao(), opDonosGasto()), regrasNome = lista(S.dados, 'regra'), regras = new Map(regrasNome.filter((x) => !x.nomes).map((x) => [x.loja, x.para])), nomeP2 = C.config(S.dados).nomes.p2.toLowerCase(), forma = txt(itens.some((i) => i.conta) ? 'Conta' : '', { placeholder: 'cartão, Pix…' }), ini = C.cicloDe(C.config(S.dados).inicios[S.eu], hoje).ini;
   const antigas = itens.filter((i) => i.data < ini).length, passa = dt(''), locOps = C.LOCAIS.map((l) => [l, nomeLocal(l)]), localG = escolhe('', [['', 'Escolha'], ...locOps]), quemG = escolhe(itens.some((i) => i.portador) ? '' : S.eu, [['', itens.some((i) => i.portador) ? 'O dono de cada cartão' : 'Ainda não sei'], ['p1', nomeDono('p1')], ['p2', nomeDono('p2')]]);
   const daConta = itens.some((i) => i.conta), nomes = Object.values(C.config(S.dados).nomes).map((x) => x.toLowerCase().split(' ')[0]), proprio = (i) => i.conta && nomes.some((x) => x.length > 2 && i.desc.toLowerCase().split(/\s+/).includes(x));
   const vistos = C.cruza(jaTem, itens);
   const linhas = itens.map((i, n) => {
     const visto = vistos.get(n), rep = visto?.certeza, duv = visto && !rep ? visto.g : null, motivo = proprio(i) ? 'Transferência entre vocês ou entre contas da mesma pessoa.' : i.motivo;
-    const fixa = !rep && itens.length > 1 && (C.pareceFixa(S.dados, i) || (/^iof trans/i.test(i.desc) && itens.map((x) => Math.abs(Math.round(x.valor * 0.035) - i.valor) <= 1 && C.pareceFixa(S.dados, x)).find(Boolean))), [rDono, rLocal] = (regras.get(C.chaveLoja(i.desc)) || '').split('|');
-    const m = h('input', { type: 'checkbox', checked: i.marcar && !visto && !fixa && !motivo }), desc = txt(i.desc), valor = din(i.valor), data = dt(i.data), dono = escolhe(rDono || '', [['', 'Como acima'], ...opDonosGasto()]), cat = catCampo(i.cat || sugerirCategoria(i.desc, jaTem)), local = escolhe(rLocal || '', [['', 'Como acima'], ...locOps]), portador = i.portador ? (i.portador.toLowerCase().includes(nomeP2) ? 'p2' : 'p1') : i.conta ? S.eu : undefined;
-    return { m, i, portador, veio: `${rDono || ''}|${rLocal || ''}`, desc, valor, data, dono, local, cat: cat.i, no: h('div', { class: 'revisa' }, h('label', { class: 'marca' }, m, h('span', {}, h('strong', {}, `${i.desc}: ${reais(i.valor)}`), rep && h('small', { class: 'erro' }, ' Já lançado.'), duv && h('small', { class: 'erro' }, ` Pode ser a mesma compra já lançada em ${curta(duv.orig || duv.data)}: ${duv.desc}${duv.forma ? `, ${duv.forma}` : ''}. Marque só se for outra.`), motivo && !visto && h('small', { class: 'leve' }, ` ${motivo}`), fixa && h('small', { class: 'erro' }, ` Parece a conta fixa “${fixa.desc}”.`), rDono && h('small', { class: 'leve' }, ` ${rotuloPara(regras.get(C.chaveLoja(i.desc)))}, como da outra vez.`), i.data < ini && h('small', { class: 'leve' }, ` ${curta(i.data)}, antes do ciclo atual.`))), h('details', { open: itens.length === 1 }, h('summary', {}, `${curta(i.data)} · ajustar`), h('br'), h('div', { class: 'dois' }, campo('Valor (R$)', valor), campo('Data', data)), campo('Descrição', desc), cat.no, campo('De quem é', dono), campo('Local, se for do casal', local))) };
+    const fixa = !rep && itens.length > 1 && (C.pareceFixa(S.dados, i) || (/^iof trans/i.test(i.desc) && itens.map((x) => Math.abs(Math.round(x.valor * 0.035) - i.valor) <= 1 && C.pareceFixa(S.dados, x)).find(Boolean))), rn = C.regraDeNome(regrasNome, i.desc), [rDono, rLocal] = ((!rn && regras.get(C.chaveLoja(i.desc))) || '').split('|');
+    const m = h('input', { type: 'checkbox', checked: i.marcar && !visto && !fixa && !motivo }), desc = txt(i.desc), valor = din(i.valor), data = dt(i.data), dono = escolhe(rDono || '', [['', 'Como acima'], ...opDonosGasto()]), cat = catCampo(i.cat || rn?.cat || sugerirCategoria(i.desc, jaTem)), local = escolhe(rLocal || '', [['', 'Como acima'], ...locOps]), portador = i.portador ? (i.portador.toLowerCase().includes(nomeP2) ? 'p2' : 'p1') : i.conta ? S.eu : undefined;
+    return { m, i, portador, veio: `${rDono || ''}|${rLocal || ''}`, desc, valor, data, dono, local, cat: cat.i, no: h('div', { class: 'revisa' }, h('label', { class: 'marca' }, m, h('span', {}, h('strong', {}, `${i.desc}: ${reais(i.valor)}`), rep && h('small', { class: 'erro' }, ' Já lançado.'), duv && h('small', { class: 'erro' }, ` Pode ser a mesma compra já lançada em ${curta(duv.orig || duv.data)}: ${duv.desc}${duv.forma ? `, ${duv.forma}` : ''}. Marque só se for outra.`), motivo && !visto && h('small', { class: 'leve' }, ` ${motivo}`), fixa && h('small', { class: 'erro' }, ` Parece a conta fixa “${fixa.desc}”.`), rDono && h('small', { class: 'leve' }, ` ${rotuloPara(regras.get(C.chaveLoja(i.desc)))}, como da outra vez.`), rn && !visto && h('small', { class: 'leve' }, ` Sua regra sugere ${rn.para === 'titular' ? 'individual, de quem é o cartão ou a conta' : rotuloPara(rn.para)}.`), i.data < ini && h('small', { class: 'leve' }, ` ${curta(i.data)}, antes do ciclo atual.`))), h('details', { open: itens.length === 1 }, h('summary', {}, `${curta(i.data)} · ajustar`), h('br'), h('div', { class: 'dois' }, campo('Valor (R$)', valor), campo('Data', data)), campo('Descrição', desc), cat.no, campo('De quem é', dono), campo('Local, se for do casal', local))) };
   });
   if (!linhas.length) { const d = dialogo(titulo, h('div', {}, h('p', {}, 'O documento foi lido, mas nenhum valor ficou claro. Lance digitando.'), texto && h('details', {}, h('summary', {}, 'Ver o texto lido'), h('p', { class: 'peq' }, texto.slice(0, 3000))), h('div', { class: 'fim' }, h('button', { onclick: () => d.close() }, 'Fechar'), h('button', { class: 'forte', onclick: () => { d.close(); formGasto({}); } }, 'Digitar')))); return; }
   formulario(titulo, [h('p', {}, itens.length === 1 ? 'Li este valor. Corrija se preciso.' : `Li ${itens.length} linhas. Desmarque o que não for gasto do dia a dia, como contas fixas, para não contar em dobro.`), itens.length > 1 && vistos.size > 0 && h('p', {}, h('strong', {}, 'Período já lançado em parte. '), (() => { const c = [...vistos.values()].filter((v) => v.certeza).length, d = vistos.size - c; return `${c === itens.length ? 'Todas as linhas já estão no painel. ' : c ? `${c} ${c === 1 ? 'linha já está' : 'linhas já estão'} no painel e ${c === 1 ? 'veio desmarcada' : 'vieram desmarcadas'}. ` : ''}${d ? `${d} ${d === 1 ? 'pode ser repetida: confira o aviso nela' : 'podem ser repetidas: confira o aviso em cada uma'}.` : ''}`; })()), erros.length > 0 && h('p', { class: 'erro' }, `${erros.length} linha(s) não reconhecida(s): ${erros.map((e) => e.linha).join(', ')}.`),
