@@ -68,3 +68,12 @@ test('empate entre aberto e trancado: vence o trancado; importação não apaga 
   const b = base(); b.itens.pp = { k: 'fixa', dono: 'p2', desc: 'Z', cat: 'Dívidas', valor: 5, dia: 1, u: 1 }; assert.deepEqual(C.pessoasAtivas(b), ['p1']);
   assert.ok(C.ehParcela({ k: 'fixa', dono: 'p1', cat: 'Bancos', desc: 'Empréstimo novo' })); assert.ok(!C.ehParcela({ k: 'fixa', dono: 'p1', cat: 'Dívidas', parcela: false }));
 });
+test('reserva guardada no cartão: só o dono abre, não muda limite nem previsão, e compra posterior reduz o livre', async () => {
+  const b = base(), calc = (d, v) => C.calcular(d, { visao: v, dataRef: '2026-12-30', hoje: '2026-12-30' }).totais, antes = ['p1', 'nos'].map((v) => calc(b, v));
+  const r = { k: 'guardado', dono: 'p1', desc: 'Cofre Zeta', valor: 98765, usado: 10000, forma: 'Cartão Z', data: '2026-12-20', u: 1 }; b.itens.gz = r;
+  assert.deepEqual(['p1', 'nos'].map((v) => calc(b, v)), antes);
+  assert.deepEqual(C.posicaoGuardado(r, b), { guardado: 98765, usado: 10000, depois: 0, livre: 88765 });
+  const g = { k: 'gasto', cartao: true, forma: 'Cartão Z', valor: 765, dono: 'p2', desc: 'x', cat: 'y' };
+  assert.equal(C.posicaoGuardado(r, { itens: { a: { ...g, data: '2026-12-21' }, b: { ...g, data: '2026-12-20' }, c: { ...g, data: '2026-12-22', forma: 'Outro' } } }).livre, 88000);
+  const fora = await R.selar(R.prepara(b, 'p1'), 'p1', K.novaChave(), new Map()); assert.ok(!/Cofre Zeta|98765/.test(JSON.stringify(fora)));
+});

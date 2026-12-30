@@ -494,9 +494,14 @@ export function planejaEntrada(dados, novo, estrito) {
   }
   return p;
 }
+/** Reserva guardada no próprio cartão: o que foi usado no cartão fica preso como garantia. O livre não é receita nem entra no limite. */
+export function posicaoGuardado(r, dados) {
+  const depois = r.forma && r.data ? vivos(dados, 'gasto').filter((g) => g.cartao && !g.parte && g.forma === r.forma && g.data > r.data).reduce((t, g) => t + (g.tot ?? g.valor), 0) : 0;
+  const usado = (r.usado || 0) + depois; return { guardado: r.valor, usado, depois, livre: Math.max(0, r.valor - usado) };
+}
 function confereRegistro(r) {
   const texto = (v) => typeof v === 'string' && v.trim() !== '', valor = Number.isSafeInteger(r.valor), dono = ['p1', 'p2', 'casal', 'aberto'].includes(r.dono), dia = (v) => typeof v === 'string' && dataValida(v);
   const ok = { gasto: () => valor && dono && texto(r.desc) && texto(r.cat) && dia(r.data), receita: () => valor && dono && texto(r.desc), desconto: () => valor && dono && texto(r.desc), fixa: () => valor && dono && texto(r.desc),
-    media: () => valor && dono && texto(r.cat), dia: () => dono, pago: () => valor && texto(r.conta) && texto(r.mes), atrasado: () => valor && texto(r.desc) && (!r.venc || dia(r.venc)), divida: () => valor && texto(r.desc), regra: () => texto(r.loja) && texto(r.para), config: () => true }[r.k];
+    media: () => valor && dono && texto(r.cat), dia: () => dono, pago: () => valor && texto(r.conta) && texto(r.mes), atrasado: () => valor && texto(r.desc) && (!r.venc || dia(r.venc)), divida: () => valor && texto(r.desc), guardado: () => valor && texto(r.desc) && dono && dia(r.data) && (r.usado === undefined || Number.isSafeInteger(r.usado)), regra: () => texto(r.loja) && texto(r.para), config: () => true }[r.k];
   if (!ok?.()) throw new Error('formato');
 }
