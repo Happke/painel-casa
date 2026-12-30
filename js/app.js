@@ -1,8 +1,8 @@
-import * as C from './calc.js?v=26';
-import * as K from './cofre.js?v=26';
-import * as R from './reserva.js?v=26';
-import { origem, lerNuvem, gravarNuvem, codigoDe, linkPessoal } from './nuvem.js?v=26';
-import { interpretar, sugerirCategoria, textoDoArquivo } from './leitura.js?v=26';
+import * as C from './calc.js?v=27';
+import * as K from './cofre.js?v=27';
+import * as R from './reserva.js?v=27';
+import { origem, lerNuvem, gravarNuvem, codigoDe, linkPessoal } from './nuvem.js?v=27';
+import { interpretar, sugerirCategoria, textoDoArquivo } from './leitura.js?v=27';
 
 const { reais, lerValor, lista } = C;
 const TRANCA_MIN = 15;
@@ -808,13 +808,13 @@ function telaDividas() {
   if (T.visao === outro) return h('section', { class: 'folha' }, h('h2', {}, 'Dívidas'), h('p', {}, 'Esta visão não mostra dívidas individuais.'));
   const at = lista(S.dados, 'atrasado').filter(vejo).sort((a, b) => (a.venc || '9') < (b.venc || '9') ? -1 : 1), dv = lista(S.dados, 'divida').filter(vejo).sort((a, b) => b.valor - a.valor);
   const abertos = at.filter((a) => !a.pago), grupos = new Map(); for (const a of at) { const g = a.grupo || 'Outros'; if (!grupos.has(g)) grupos.set(g, []); grupos.get(g).push(a); }
-  const viva = dv.filter((d) => !['quitada', 'encerrada'].includes(d.status));
+  const viva = dv.filter((d) => !['quitada', 'encerrada'].includes(d.status)), hoje = C.hojeLocal(), saldoDe = (d) => C.corrigeDivida(d, hoje)?.saldo ?? d.valor;
   return h('div', { class: 'grade' }, h('section', { class: 'folha' }, h('h2', {}, `${T.visao === 'nos' ? 'Atrasados do casal' : 'Pagamentos atrasados'}: ${reais(abertos.reduce((s, a) => s + a.valor, 0))}`),
     [...grupos].map(([g, l]) => [h('div', { class: 'grupo' }, h('span', {}, g), h('span', { class: 'num' }, reais(l.filter((a) => !a.pago).reduce((s, a) => s + a.valor, 0)))), l.map((a) => h('button', { class: 'item', onclick: () => formAtrasado(comId(a)) }, h('span', {}, a.desc, h('small', {}, [a.pago ? '✓ pago' : a.venc ? `venceu em ${curta(a.venc)} ${a.venc.slice(0, 4)}` : 'sem data', a.obs].filter(Boolean).join(' · ')), !a.pago && C.estimaJuros(a) && h('small', {}, textoJuros(a))), h('span', { class: 'num' }, reais(a.valor))))]),
     !at.length && h('p', { class: 'leve' }, T.visao === 'nos' ? 'Nenhum atrasado do casal lançado.' : 'Nenhum pagamento atrasado lançado.'), h('p', {}, h('br'), h('button', { onclick: () => formAtrasado({}) }, 'Novo atrasado')), h('p', { class: 'peq leve' }, 'Os atrasados não entram no limite diário.')),
-  h('section', { class: 'folha' }, h('h2', {}, `${T.visao === 'nos' ? 'Dívidas do casal' : 'Saldo das dívidas'}: ${reais(viva.reduce((s, d) => s + d.valor, 0))}`), dv.map((d) => h('button', { class: 'item', onclick: () => formDivida(comId(d)) }, h('span', {}, d.desc, h('small', {}, [ESTADOS.find(([v]) => v === d.status)?.[1], d.obs].filter(Boolean).join(' · '))), h('span', { class: 'num' }, reais(d.valor)))),
+  h('section', { class: 'folha' }, h('h2', {}, `${T.visao === 'nos' ? 'Dívidas do casal' : 'Saldo das dívidas'}: ${reais(viva.reduce((s, d) => s + saldoDe(d), 0))}`), dv.map((d) => h('button', { class: 'item', onclick: () => formDivida(comId(d)) }, h('span', {}, d.desc, h('small', {}, [ESTADOS.find(([v]) => v === d.status)?.[1], d.posicao && 'saldo corrigido, estimativa', d.obs].filter(Boolean).join(' · '))), h('span', { class: 'num' }, reais(saldoDe(d))))),
     S.semDetalhe > 0 && T.visao === S.eu && avisoPreso(),
-    !dv.length && h('p', { class: 'leve' }, T.visao === 'nos' ? 'Nenhuma dívida do casal cadastrada.' : 'Nenhuma dívida cadastrada.'), h('p', {}, h('br'), h('button', { onclick: () => formDivida({}) }, 'Nova dívida'))), T.visao === S.eu && [folhaLimite(true), folhaGuardado(true)]);
+    !dv.length && h('p', { class: 'leve' }, T.visao === 'nos' ? 'Nenhuma dívida do casal cadastrada.' : 'Nenhuma dívida cadastrada.'), h('p', {}, h('br'), h('button', { onclick: () => formDivida({}) }, 'Nova dívida'))), viva.filter((d) => d.posicao).map(folhaCorrigida), T.visao === S.eu && [folhaLimite(true), folhaGuardado(true)]);
 }
 
 /* ---------- formulários ---------- */
@@ -891,6 +891,31 @@ const comDono = (d, dono) => { const { so, ...x } = d; return { ...x, dono }; };
 function formAtrasado(a) {
   const desc = txt(a.desc), grupo = txt(a.grupo), valor = din(a.valor), venc = dt(a.venc), obs = txt(a.obs), pago = h('input', { type: 'checkbox', checked: !!a.pago }), dono = donoDivida(a);
   formulario(a.id ? 'Editar atrasado' : 'Novo atrasado', [campo('Descrição', desc), campo('De quem é', dono), campo('Credor ou grupo', grupo), h('div', { class: 'dois' }, campo('Valor (R$)', valor), campo('Venceu em', venc)), campo('Observação', obs), h('label', { class: 'marca' }, pago, 'Já foi pago')], () => { const v = lerValor(valor.value); if (v === null || !desc.value.trim()) return 'Preencha a descrição e o valor.'; grava({ ...comDono(a, dono.value), k: 'atrasado', desc: desc.value.trim(), grupo: grupo.value.trim(), valor: v, venc: venc.value || null, obs: obs.value.trim(), pago: pago.checked }); }, { apagar: a.id && (() => apaga(a.id)) });
+}
+/** Dívida acompanhada por posição do credor, índice mensal e pagamentos. É a mesma dívida da lista, não outra. */
+function folhaCorrigida(d) {
+  const x = C.corrigeDivida(d, C.hojeLocal()), r = comId(d), nome = d.indice || 'índice', mes = (m) => `${m.slice(5)}/${m.slice(0, 4)}`, cheia = (s) => s.split('-').reverse().join('/');
+  const linha = (a, det, v) => h('div', { class: 'item' }, h('span', {}, a, det && h('small', {}, det)), h('span', { class: 'num' }, reais(v)));
+  return h('section', { class: 'folha' }, h('h2', {}, `${d.desc}: ${reais(x.saldo)}`),
+    h('p', { class: 'peq leve' }, x.mes ? `Estimativa corrigida pelo ${nome} de ${mes(x.mes)}, sem juros nem multa. Vale o valor que o credor informar.` : `Sem correção: falta o ${nome} do mês da posição.`),
+    linha('Posição do credor', cheia(d.posicao), d.valor), (d.titulos || []).length > 0 && h('details', {}, h('summary', {}, `Ver os ${d.titulos.length} títulos dessa posição`), d.titulos.map((t) => linha(`Vencimento ${cheia(t.venc)}`, '', t.valor))),
+    linha(`Correção pelo ${nome}`, x.mes ? `${((x.fator - 1) * 100).toFixed(2).replace('.', ',')}% desde a posição` : '', x.correcao),
+    x.pagos.map((p) => h('button', { class: 'item', onclick: () => formPagoDivida(r, p) }, h('span', {}, 'Pagamento', h('small', {}, cheia(p.data))), h('span', { class: 'num' }, reais(-p.valor)))),
+    linha('Saldo estimado', '', x.saldo), x.atrasada && h('p', { class: 'peq' }, `O último ${nome} cadastrado é de ${mes(x.mes)}. Acrescente o do mês para atualizar.`),
+    h('p', {}, h('br'), h('button', { onclick: () => formPagoDivida(r) }, 'Pagamento'), ' ', h('button', { onclick: () => formPosicao(r) }, 'Nova posição'), ' ', h('button', { onclick: () => formIndice(r) }, 'Índice do mês')),
+    h('p', { class: 'peq leve' }, 'Não entra nas metas nem no limite diário. O pagamento anotado aqui só diminui a dívida; para contar no orçamento, lance também o gasto.'));
+}
+function formPagoDivida(d, p) {
+  const valor = din(p?.valor), data = dt(p?.data || C.hojeLocal()), sem = (d.pagos || []).filter((x) => !p || x.data !== p.data || x.valor !== p.valor);
+  formulario(p ? 'Editar pagamento' : 'Pagamento da dívida', [campo('Valor pago (R$)', valor), campo('Data', data)], () => { const v = lerValor(valor.value); if (!(v > 0) || !C.dataValida(data.value)) return 'Preencha o valor e a data.'; if (data.value <= d.posicao) return 'Este pagamento é anterior à posição do credor, que já deve trazê-lo descontado.'; if (data.value > C.hojeLocal()) return 'A data ainda não chegou.'; grava({ ...d, pagos: [...sem, { data: data.value, valor: v }] }); }, { apagar: p && (() => grava({ ...d, pagos: sem })) });
+}
+function formPosicao(d) {
+  const valor = din(), data = dt(C.hojeLocal());
+  formulario('Nova posição do credor', [campo('Saldo informado (R$)', valor), campo('Data da posição', data), h('p', { class: 'peq leve' }, 'Ela substitui a anterior. Os pagamentos feitos até essa data deixam de ser descontados, porque o saldo novo já os considera.')], () => { const v = lerValor(valor.value); if (!(v > 0) || !C.dataValida(data.value)) return 'Preencha o saldo e a data.'; grava({ ...d, valor: v, posicao: data.value, titulos: [] }); });
+}
+function formIndice(d) {
+  const mes = h('input', { type: 'month', value: C.hojeLocal().slice(0, 7) }), valor = din(d.indices?.find((i) => i.mes === C.hojeLocal().slice(0, 7))?.valor);
+  formulario(`${d.indice || 'Índice'} do mês`, [campo('Mês (aaaa-mm)', mes), campo('Valor do índice', valor)], () => { const v = lerValor(valor.value), m = mes.value.trim(); if (!(v > 0) || !/^\d{4}-(0[1-9]|1[0-2])$/.test(m)) return 'Preencha o mês e o valor.'; grava({ ...d, indices: [...(d.indices || []).filter((i) => i.mes !== m), { mes: m, valor: v }] }); });
 }
 function formDivida(d) {
   const desc = txt(d.desc), valor = din(d.valor), st = escolhe(d.status || 'ativa', ESTADOS), obs = txt(d.obs, { maxlength: 300 }), dono = donoDivida(d);
