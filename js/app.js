@@ -1,4 +1,4 @@
-import * as C from './calc.js?v=2';
+import * as C from './calc.js?v=3';
 import * as K from './cofre.js';
 import { origem, lerNuvem, gravarNuvem, codigoDe, linkPessoal } from './nuvem.js';
 import { interpretar, sugerirCategoria, textoDoArquivo } from './leitura.js';
@@ -245,7 +245,8 @@ function telaPrimeira() {
     } }, campo('Arquivo com os dados iniciais', arq), cs.nos, erro, b)));
 }
 function lerArquivoDados(t) {
-  const j = JSON.parse(t); if (j.formato !== 'painel-dados' || typeof j.itens !== 'object') throw new Error('formato');
+  const j = JSON.parse(t); // 'painel-dados-2' traz registros parciais, que completam os existentes; versões antigas do painel o recusam.
+  if (!['painel-dados', 'painel-dados-2'].includes(j.formato) || typeof j.itens !== 'object') throw new Error('formato');
   const tipos = ['config', 'receita', 'desconto', 'fixa', 'media', 'gasto', 'dia', 'pago', 'atrasado', 'divida'], ok = {};
   for (const [id, r] of Object.entries(j.itens)) {
     if (!tipos.includes(r?.k)) throw new Error('formato');
