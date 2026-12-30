@@ -44,12 +44,14 @@ export const reais = (c) => fmt.format((c || 0) / 100).replace(/\u00a0/g, ' ');
 const vivos = (dados, tipo) => Object.values(dados.itens).filter((i) => i.k === tipo && !i.x);
 export const lista = vivos;
 export const config = (dados) => ({ inicios: { p1: 1, p2: 1, nos: 1 }, nomes: { p1: 'Pessoa 1', p2: 'Pessoa 2' }, divisaoP1: 100, tolerancia: 5, inicio: null, rendaBase: 'liquida', rendaRepasse: true, ...(dados.itens.config || {}), locais: locaisDe(dados) });
-/** Os dois locais das despesas do casal. A regra geral: as do primeiro cabem à pessoa 1; as do segundo, à pessoa 2. */
-const locaisDe = (dados) => { const l = dados.itens.config?.locais || {}; return { l1: { nome: 'Local 1', p1: 100, ...l.l1 }, l2: { nome: 'Local 2', p1: 0, ...l.l2 } }; };
-export const LOCAIS = ['l1', 'l2'];
+/** Locais das despesas do casal. A regra geral: as do primeiro cabem à pessoa 1; as do segundo, à pessoa 2.
+ *  Nas outras cidades não há dono fixo: cabem a quem lançou, isto é, ao portador do cartão ou a quem digitou. */
+const locaisDe = (dados) => { const l = dados.itens.config?.locais || {}; return { l1: { nome: 'Local 1', p1: 100, ...l.l1 }, l2: { nome: 'Local 2', p1: 0, ...l.l2 }, l3: { nome: 'Outras cidades', ...l.l3 } }; };
+export const LOCAIS = ['l1', 'l2', 'l3'];
+const deQuemLancou = (item) => ({ p1: 100, p2: 0 })[item.portador || item.por];
 
 /** Percentual de uma despesa do casal que cabe à pessoa 1: exceção da própria despesa, senão a regra do local. */
-export const pctRegra = (item, cfg) => item.suporta ?? cfg.locais[item.local]?.p1 ?? cfg.divisaoP1;
+export const pctRegra = (item, cfg) => item.suporta ?? (item.local === 'l3' ? deQuemLancou(item) : cfg.locais[item.local]?.p1) ?? cfg.divisaoP1;
 export const regraP1 = (valor, item, cfg) => Math.round((valor * pctRegra(item, cfg)) / 100);
 /** Quanto a pessoa 1 pagou de fato, ou null se ainda não se anotou quem pagou. */
 export function pagoPorP1(valor, reg) {
@@ -87,6 +89,9 @@ export function ocorrencias(item, ini, fim, diaPadrao, pagos = {}) {
   return fica(saida);
 }
 
+/** De quem é um gasto nas contas. O que ainda não foi classificado pesa, por enquanto, para o dono do cartão ou da conta de onde veio. */
+export const donoNaConta = (g) => (g.dono === 'aberto' ? g.portador || g.por || 'aberto' : g.dono);
+
 const passaFiltro = (dono, filtro) => filtro === 'tudo' || (filtro === 'casal' ? dono === 'casal' : dono === 'p1' || dono === 'p2');
 
 /** Quais pessoas já usam o painel (têm algum gasto, conta ou receita própria). */
@@ -103,7 +108,8 @@ function diasConcretizados(dados, visao, hoje) {
   const por = Object.fromEntries(pessoas.map((p) => [p, new Set()]));
   for (const i of Object.values(dados.itens)) {
     if (i.x || !(i.k === 'dia' || (i.k === 'gasto' && i.data < hoje))) continue;
-    for (const p of pessoas) if (i.dono === p || i.dono === 'casal' || (visao === 'nos' && !pessoas.includes(i.dono))) por[p].add(i.data);
+    const dono = donoNaConta(i);
+    for (const p of pessoas) if (dono === p || dono === 'casal' || (visao === 'nos' && !pessoas.includes(dono))) por[p].add(i.data);
   }
   return (d) => pessoas.every((p) => por[p].has(d));
 }
@@ -127,7 +133,7 @@ export function medias(dados, visao, ciclo, hoje) {
   // A média com data de início (de) tem conta própria: só entram os ciclos dessa data em diante.
   const mapa = new Map(), mesesCat = new Map();
   const pega = (i) => {
-    const { cat, dono } = i, local = (dono === 'casal' && i.local) || null, suporta = (dono === 'casal' ? i.suporta : null) ?? null, ch = JSON.stringify([dono, cat, local, suporta]);
+    const { cat, dono } = i, local = (dono === 'casal' && i.local) || null, suporta = (dono === 'casal' ? i.suporta ?? (local === 'l3' ? pctRegra(i, cfg) : null) : null) ?? null, ch = JSON.stringify([dono, cat, local, suporta]);
     if (!mapa.has(ch)) mapa.set(ch, { cat, dono, local, suporta, base: 0, real: 0, meses: 0, temBase: false, de: null });
     return mapa.get(ch);
   };
@@ -140,7 +146,7 @@ export function medias(dados, visao, ciclo, hoje) {
   const grupo = (e) => `${e.dono}|${e.cat}`;
   for (const e of mapa.values()) if (!e.de) mesesCat.set(grupo(e), Math.max(mesesCat.get(grupo(e)) || 0, e.meses));
   const contam = (e) => (e.de ? anteriores.filter((c) => c.fim >= e.de) : anteriores);
-  for (const g of gastos) if (!g.pontual && anteriores.some((c) => g.data >= c.ini && g.data <= c.fim)) { const e = pega(g); if (contam(e).some((c) => g.data >= c.ini && g.data <= c.fim)) e.real += g.valor; }
+  for (const g of gastos) if (!g.pontual && anteriores.some((c) => g.data >= c.ini && g.data <= c.fim)) { const e = pega({ ...g, dono: donoNaConta(g) }); if (contam(e).some((c) => g.data >= c.ini && g.data <= c.fim)) e.real += g.valor; }
   return [...mapa.values()].map((e) => { const n = contam(e).length, meses = e.de ? e.meses : mesesCat.get(grupo(e)) || 0; return { cat: e.cat, dono: e.dono, local: e.local, suporta: e.suporta, ciclosReais: n, media: Math.round((e.base * meses + e.real) / Math.max(1, meses + n)) }; });
 }
 
@@ -181,7 +187,7 @@ export function resumoCasal(dados, { dataRef, hoje }) {
   linhas.sort((a, b) => (a.data < b.data ? -1 : a.data > b.data ? 1 : 0));
   for (const l of linhas) { l.local = cfg.locais[l.item.local] ? l.item.local : null; l.regra = regraP1(l.valor, l.item, cfg); l.efetivo = l.pago ? pagoPorP1(l.valor, l.reg) : null; }
   const zero = () => ({ previsto: 0, previstoP1: 0, pago: 0, semQuem: 0, qtdSemQuem: 0, base: 0, baseRegraP1: 0, efetivoP1: 0 });
-  const grupos = { l1: zero(), l2: zero(), nenhum: zero() }, total = zero();
+  const grupos = { l1: zero(), l2: zero(), l3: zero(), nenhum: zero() }, total = zero();
   const poe = (local, d) => { for (const g of [grupos[local || 'nenhum'], total]) for (const [c, v] of Object.entries(d)) g[c] += v; };
   for (const l of linhas) {
     if (l.tipo === 'fixa') poe(l.local, { previsto: l.item.valor, previstoP1: regraP1(l.item.valor, l.item, cfg) });
@@ -227,8 +233,8 @@ export function calcular(dados, { visao, dataRef, filtro = 'tudo', hoje }) {
   const recebidas = visao === 'nos' ? [] : Object.entries(dados.itens).filter(([, i]) => i.k === 'fixa' && !i.x && i.transf && i.dono !== visao && i.dono !== 'casal')
     .flatMap(([id, i]) => ocorrencias(i, ciclo.ini, ciclo.fim, padrao(i.dono), pagos[id]).map((o) => ({ ...o, item: i, parte: o.valor })));
   const receitas = [...abre('receita'), ...recebidas], descontos = abre('desconto'), fixas = abre('fixa').filter((f) => !(visao === 'nos' && f.item.transf));
-  const gastos = vivos(dados, 'gasto').filter((g) => participa(g.dono) && g.data >= ciclo.ini && g.data <= ciclo.fim)
-    .map((g) => ({ item: g, reg: g, data: g.data, valor: g.valor, parte: parte(g.valor, g, g) })).filter(minha);
+  const gastos = vivos(dados, 'gasto').filter((g) => participa(donoNaConta(g)) && g.data >= ciclo.ini && g.data <= ciclo.fim)
+    .map((g) => { const dono = donoNaConta(g); return { item: g, reg: g, dono, data: g.data, valor: g.valor, parte: parte(g.valor, dono === g.dono ? g : { ...g, dono }, g) }; }).filter(minha);
   const totReceita = soma(receitas), totDescontos = soma(descontos), totFixas = soma(fixas);
   const liquido = totReceita - totDescontos;
   const disponivel = liquido - totFixas; // o que sobra para os gastos variáveis
@@ -240,7 +246,7 @@ export function calcular(dados, { visao, dataRef, filtro = 'tudo', hoje }) {
   // Com filtro, a parte do limite segue o peso daquele grupo na média.
   const disponivelF = filtro === 'tudo' ? disponivel : mediaTotal > 0 ? Math.round((disponivel * mediaF) / mediaTotal) : disponivel;
 
-  const gastosF = gastos.filter((g) => passaFiltro(g.item.dono, filtro));
+  const gastosF = gastos.filter((g) => passaFiltro(g.dono, filtro));
   const porDia = new Map();
   for (const g of gastosF) porDia.set(g.data, (porDia.get(g.data) || 0) + g.parte);
   const feito = diasConcretizados(dados, visao, hoje);
@@ -315,6 +321,14 @@ export function lerLista(texto, { dono, ciclo, hoje, catPadrao = 'Outros', forma
 }
 /** Nome da loja reduzido às primeiras letras, para juntar "IFD*LOJA X LA" e "IFD*LOJA X LANCH". */
 export const chaveLoja = (desc) => { const t = String(desc).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase(), l = t.replace(/[^a-z]/g, '').slice(0, 18); return l || t.trim(); };
+/** Nomes de intermediários: a mesma palavra cobre compras muito diferentes, então a escolha de uma pouco diz sobre as outras. */
+export const lojaGenerica = (desc) => /apple|google|mercado ?pago|mercado ?livre|ifood$|ifood ?club|paypal|pagseguro|amazon|shopee|tiktok/i.test(desc);
+/** O mesmo lugar escrito de formas diferentes: sem o prefixo da maquininha, sem números e com o fim cortado. */
+export function similar(a, b) {
+  const n = (d) => { const t = String(d).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase(), p = t.replace(/^(dl|ifd|cappta|ebn|pg|mp|pag|ec|evo|vindi) *\*/, ''); return p.replace(/[^a-z]/g, '') || t.trim(); };
+  const x = n(a), y = n(b), [c, l] = x.length <= y.length ? [x, y] : [y, x];
+  return x === y || (c.length >= 8 && l.startsWith(c));
+}
 const GENERICAS = new Set('assinatura plano celular telefone internet seguro mercado cartao conta parcela mensalidade anual mensal pagamento servico servicos casa para com'.split(' '));
 const palavras = (t) => String(t).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().split(/[^a-z]+/).filter((p) => p.length > 2);
 /** Conta fixa já cadastrada que uma linha de fatura parece repetir: palavra própria do nome em comum e valor próximo. */

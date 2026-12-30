@@ -75,3 +75,6 @@ td small{display:block;color:var(--leve)}
 .loja{border-top:1px solid var(--linha);padding:12px 0}.loja .cab{display:flex;justify-content:space-between;gap:10px;overflow-wrap:anywhere}.loja small{display:block;margin-bottom:6px}.loja .loja{margin-left:12px}.salvar{position:sticky;top:0;z-index:4;display:flex;gap:10px;padding:10px 0;background:var(--papel)}
 .barra .mm{min-width:44px;min-height:44px;padding:0;margin:-8px 10px -8px 0;font-size:1.3rem;line-height:1}
 #versao{text-align:center;font-size:.72rem;color:var(--leve);padding:14px 0 6px}#versao button{font-size:inherit}
+:root{--fc:#6b3fa0;--fc-f:#efe6f8;--jc:#1f5f99;--jc-f:#e1edf8}@media(prefers-color-scheme:dark){:root{--fc:#c9a6f2;--fc-f:#35274a;--jc:#93c4f2;--jc-f:#1f3448}}
+.borda.falta-cl,.borda.meio-cl{border-left:5px solid var(--fc);padding-left:10px}.borda.ja-cl{border-left:5px solid var(--jc);padding-left:10px}
+.etq{display:inline-block!important;padding:1px 8px;border-radius:99px;font-weight:600;margin:3px 6px 3px 0}.etq.falta-cl,.etq.meio-cl{background:var(--fc-f);color:var(--fc)}.etq.ja-cl{background:var(--jc-f);color:var(--jc)}

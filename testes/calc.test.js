@@ -137,13 +137,14 @@ test('estorno não gera percentual enganoso e despesa sem anotação é contada'
   const t = C.resumoCasal(base({ a: { ...g('2026-12-22', 10000, 'casal'), quem: 'p1' }, b: { ...g('2026-12-22', -5000, 'casal'), quem: 'p2' }, c: g('2026-12-22', 100, 'casal'), d: g('2026-12-22', -100, 'casal') }, comLocais), op('nos')).total;
   assert.equal(t.pctEfetivo, null); assert.equal(t.qtdSemQuem, 2);
 });
-test('compra a classificar conta só no conjunto; faturas antigas formam a média; pontual fica fora', () => {
-  const it = { a: { ...g('2026-12-22', 1000, 'aberto'), cartao: true }, h1: { ...g('2026-10-01', 3000, 'aberto'), cartao: true }, h2: { ...g('2026-11-01', 6000, 'p1'), cartao: true }, h3: { ...g('2026-12-01', 90000, 'p2'), pontual: true, cartao: true }, h4: { ...g('2026-09-10', 5000, 'p1'), cartao: true } };
+test('compra a classificar pesa para o dono do cartão e uma vez no conjunto; faturas antigas formam a média; pontual fica fora', () => {
+  const it = { a: { ...g('2026-12-22', 1000, 'aberto'), cartao: true, portador: 'p1' }, h1: { ...g('2026-10-10', 3000, 'aberto'), cartao: true, portador: 'p2' }, h2: { ...g('2026-11-01', 6000, 'p1'), cartao: true }, h3: { ...g('2026-12-01', 90000, 'p2'), pontual: true, cartao: true }, h4: { ...g('2026-09-10', 5000, 'p1'), cartao: true } };
   const d = base(it, { ...comLocais, historico: '2026-09-21' }), t = (v) => C.calcular(d, op(v)).totais;
-  assert.deepEqual([t('p1').real, t('p2').real, t('nos').real], [0, 0, 1000]);
-  assert.deepEqual([t('p1').media, t('nos').media], [2000, 3000]);
+  assert.deepEqual([t('p1').real, t('p2').real, t('nos').real], [1000, 0, 1000]);
+  assert.deepEqual([t('p1').media, t('p2').media, t('nos').media], [2000, 1500, 3000]);
   assert.deepEqual(C.pessoasAtivas(d), ['p1']); assert.equal(C.calcular(d, op('nos')).calendario[1].concretizado, true);
-  assert.equal(C.calcular(d, { ...op('nos'), filtro: 'individual' }).totais.real, 0);
+  assert.equal(C.calcular(d, { ...op('nos'), filtro: 'individual' }).totais.real, 1000);
+  assert.equal(C.calcular(d, op('p1')).gastos[0].item.dono, 'aberto');
 });
 test('despesa individual paga pelo outro', () => {
   const r = C.resumoCasal(base({ a: { ...g('2026-12-22', 1000, 'p2'), quem: 'p1' }, b: { ...g('2026-12-22', 500, 'p1'), quem: 'p1' } }), op('nos'));
@@ -163,4 +164,16 @@ test('entrada de dados: mostra o que muda, não repete, não desfaz e recusa inc
   assert.deepEqual([p.alterados.map(([id, x, y]) => [id, x.valor, y.valor]), p.mantidos.map(([id]) => id), p.repetidas.map(([id]) => id), p.novos.map(([id]) => id), p.regs.map((r) => r.id)], [[['a', 7777, 1000]], ['b', 'c'], ['z'], ['n'], ['a', 'n']]);
   assert.throws(() => C.planejaEntrada(d, { q: { k: 'gasto', valor: 10 } }, true)); assert.throws(() => C.planejaEntrada(d, { a: { k: 'fixa', valor: 1 } }, true));
   assert.deepEqual(C.planejaEntrada(d, { c: { k: 'gasto', x: true } }, true).regs, []);
+});
+test('outras cidades cabem a quem lançou; exceção vale mais', () => {
+  const x = (o) => C.pctRegra({ dono: 'casal', local: 'l3', ...o }, C.config(base({}, comLocais)));
+  assert.deepEqual([x({ portador: 'p2', por: 'p1' }), x({ portador: 'p1' }), x({ por: 'p2' }), x({ portador: 'p2', suporta: 50 })], [0, 100, 0, 50]);
+  const h = (d, v, p) => ({ ...g(d, v, 'casal'), local: 'l3', portador: p, cartao: true });
+  const d = base({ a: h('2026-10-02', 3000, 'p1'), b: h('2026-10-03', 6000, 'p2'), c: { ...h('2026-12-22', 500, 'p2'), quem: 'p1' } }, { ...comLocais, historico: '2026-09-21' });
+  const r = C.resumoCasal(d, op('nos')).grupos.l3; assert.deepEqual([r.previsto, r.previstoP1, r.pago, r.baseRegraP1, r.efetivoP1], [3000, 1000, 500, 0, 500]); assert.equal(C.semLocal(d).length, 0);
+});
+test('compras parecidas: mesmo lugar com nomes diferentes', () => {
+  for (const [a, b] of [['DL*UBERMODELO', 'DL          *UBERMODELO'], ['RAIO3294', 'RAIO3614'], ['CAPPTA *PADARIA MODELO', 'Padaria Modelo'], ['MERCADOS MODELINH', 'MERCADOS MODELINHO'], ['99', '99']]) assert.ok(C.similar(a, b), a);
+  for (const [a, b] of [['LOJA A', 'LOJA B'], ['IFD*PIZZARIA UM', 'IFD*PIZZARIA DOIS'], ['99', '88'], ['RAIO', 'RAIOLA MODAS']]) assert.ok(!C.similar(a, b), a);
+  assert.ok(C.lojaGenerica('APPLE.COM/BILL')); assert.ok(!C.lojaGenerica('IFD*PIZZARIA UM'));
 });
