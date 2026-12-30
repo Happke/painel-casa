@@ -54,6 +54,7 @@ label.marca{display:flex;gap:10px;align-items:flex-start;margin:0 0 14px}
 .grupo{margin:0 0 6px;display:flex;justify-content:space-between;gap:10px;font-weight:650;padding-top:14px}.grupo:first-child{padding-top:0}
 .item{display:flex;width:100%;gap:12px;align-items:center;justify-content:space-between;text-align:left;border:0;border-top:1px solid var(--linha);border-radius:0;padding:10px 2px;background:none;min-height:52px}
 .item>span:first-child{min-width:0;overflow-wrap:anywhere}.item small{display:block;color:var(--leve);font-size:.84rem}.item .num{font-weight:600;text-align:right}
+.faltam{margin-top:14px}.faltadia{border-top:1px solid var(--linha);padding:10px 2px 12px}.faltadia small{display:block;margin-top:2px}.faltadia .linha{margin-top:8px}
 .par{display:flex;align-items:center;border-top:1px solid var(--linha)}.par .item{border-top:0;flex:1;min-width:0}.par>button:last-child{flex:none;margin-left:6px;padding:6px 10px;font-size:.88rem}.par .pago{color:var(--vd-x);border-color:var(--vd)}
 .revisa{border-top:1px solid var(--linha);padding:14px 0 0}.revisa .marca{margin-bottom:8px}
 /* barra inferior */
