@@ -401,10 +401,16 @@ export function pontuaisDe(dados) {
   const l = Object.entries(dados.itens).filter(([, g]) => g.k === 'gasto' && !g.x), diz = avaliaPontual(l.map(([, g]) => g), Object.values(dados.itens).filter((m) => m.k === 'media' && !m.x).map((m) => m.cat));
   return l.filter(([, g]) => !g.pontual && !g.pm && !g.parte && g.tot === undefined).map(([id, g]) => ({ id, g, motivo: diz(g) })).filter((x) => x.motivo);
 }
-/** Regra com `corrige`: ao chegar, muda a categoria de tudo o que já está lançado daquela loja, também do que foi classificado à mão. De quem é e onde não mudam. */
+/** Regras que valem, ao chegar, para tudo o que já está lançado da loja, também o que foi classificado à mão: `corrige` muda a categoria e `define`, de quem é.
+ *  Quem pagou fica; um local já escolhido só se perde se a despesa não era do casal. Partes de compra dividida mantêm o dono que a pessoa deu. */
 export function corrigidas(itens, regras) {
-  const l = regras.filter((r) => r.corrige && r.cat);
-  return l.length ? Object.entries(itens).filter(([, g]) => g.k === 'gasto' && !g.x).map(([id, g]) => ({ id, g, cat: regraDeNome(l, g.desc)?.cat })).filter((x) => x.cat && x.cat !== x.g.cat) : [];
+  const l = regras.filter((r) => (r.corrige && r.cat) || r.define); if (!l.length) return [];
+  return Object.entries(itens).filter(([, g]) => g.k === 'gasto' && !g.x).map(([id, g]) => {
+    const r = regraDeNome(l, g.desc), novo = {}, [dono, local] = (r?.define ? sugestaoDe(g, [r]) : '').split('|');
+    if (r?.corrige && r.cat && r.cat !== g.cat) novo.cat = r.cat;
+    if (dono && dono !== g.dono && !g.parte && g.tot === undefined) Object.assign(novo, { dono, local: dono === 'casal' ? local || null : undefined, suporta: undefined, man: true, quem: g.quem || g.portador || null });
+    return { id, g, novo };
+  }).filter((x) => Object.keys(x.novo).length);
 }
 /** Para quem sugerir. "titular" é a pessoa do cartão ou da conta. */
 export function sugestaoDe(g, regras) { const r = regraDeNome(regras, g.desc); return r ? (r.para === 'titular' ? g.portador || g.por || '' : r.para) : g.sug || ''; }
