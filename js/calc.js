@@ -135,9 +135,9 @@ function parcelas(dados, visao) {
   };
 }
 
-/** Quais pessoas já usam o painel (têm algum gasto, conta ou receita própria). */
+/** Quais pessoas já usam o painel (têm algum gasto, conta ou receita própria). Conta fixa de uma que a outra sempre paga (`pagador`) não prova uso. */
 export function pessoasAtivas(dados) {
-  const usa = (p) => Object.values(dados.itens).some((i) => !i.x && i.dono === p && !i.cartao && !ehParcela(i) && ['receita', 'desconto', 'somadesc', 'fixa', 'media', 'gasto', 'dia'].includes(i.k)) // compra importada de fatura (cartao) não prova uso;
+  const usa = (p) => Object.values(dados.itens).some((i) => !i.x && i.dono === p && !i.cartao && !(i.pagador && i.pagador !== p) && !ehParcela(i) && ['receita', 'desconto', 'somadesc', 'fixa', 'media', 'gasto', 'dia'].includes(i.k)) // compra importada de fatura (cartao) não prova uso;
   const a = ['p1', 'p2'].filter(usa);
   return a.length ? a : ['p1'];
 }
