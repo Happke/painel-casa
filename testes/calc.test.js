@@ -295,3 +295,8 @@ test('assinatura cancelada que cobra de novo é destacada até a pessoa conferir
   const g = (x) => ({ k: 'gasto', dono: 'p1', valor: 100, cat: 'x', desc: 'LOJA* MODELO', ...x }), r = { k: 'regra', loja: 'nome:modelo', nomes: ['loja modelo'], para: 'titular', alerta: 'Foi cancelada.', desde: '2027-01-03' };
   assert.deepEqual(C.aConferir({ itens: { r, a: g({ data: '2026-12-03' }), b: g({ data: '2027-01-03' }), c: g({ data: '2027-02-03', visto: true }), d: g({ data: '2027-02-03', desc: 'OUTRA' }) } }).map((x) => x.id), ['b']);
 });
+test('conta fixa de um que o outro paga não faz o dono contar como quem já usa o painel', () => {
+  const f = { k: 'fixa', dono: 'p2', desc: 'Música', cat: 'x', valor: 500, dia: 23 }, eu = { k: 'fixa', dono: 'p1', desc: 'Luz', cat: 'x', valor: 900, dia: 5 };
+  assert.deepEqual(C.pessoasAtivas({ itens: { eu, f: { ...f, pagador: 'p1' } } }), ['p1']);
+  assert.deepEqual(C.pessoasAtivas({ itens: { eu, f } }), ['p1', 'p2']);
+});

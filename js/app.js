@@ -1,8 +1,8 @@
-import * as C from './calc.js?v=27';
-import * as K from './cofre.js?v=27';
-import * as R from './reserva.js?v=27';
-import { origem, lerNuvem, gravarNuvem, codigoDe, linkPessoal } from './nuvem.js?v=27';
-import { interpretar, sugerirCategoria, textoDoArquivo } from './leitura.js?v=27';
+import * as C from './calc.js?v=28';
+import * as K from './cofre.js?v=28';
+import * as R from './reserva.js?v=28';
+import { origem, lerNuvem, gravarNuvem, codigoDe, linkPessoal } from './nuvem.js?v=28';
+import { interpretar, sugerirCategoria, textoDoArquivo } from './leitura.js?v=28';
 
 const { reais, lerValor, lista } = C;
 const TRANCA_MIN = 15;
@@ -422,7 +422,7 @@ const nomeLocal = (l) => C.config(S.dados).locais[l]?.nome;
 const pct = (p1) => { const { nomes } = C.config(S.dados), f = (n) => `${n.toLocaleString('pt-BR', { maximumFractionDigits: 1 })}%`; return p1 === null ? '–' : `${nomes.p1} ${f(p1)} · ${nomes.p2} ${f(Math.round((100 - p1) * 10) / 10)}`; };
 const quemPagou = (r) => (r?.quem === 'dois' ? 'pagaram os dois' : r?.quem ? `pagou ${nomeDono(r.quem)}` : null);
 /** Texto curto sob cada despesa: de quem é, onde e quem pagou. */
-const selo = (i, r) => (i.dono !== 'casal' ? [nomeDono(i.dono), r?.quem && r.quem !== i.dono && quemPagou(r), i.ress && r?.quem !== i.dono && 'já ressarcido'].filter(Boolean).join(' · ') : ['Casal', nomeLocal(i.local) || (temLocais() && 'local a definir'), quemPagou(r)].filter(Boolean).join(' · '));
+const selo = (i, r) => (i.dono !== 'casal' ? [nomeDono(i.dono), r?.quem ? r.quem !== i.dono && quemPagou(r) : i.pagador && i.pagador !== i.dono && `quem paga é ${nomeDono(i.pagador)}`, i.ress && r?.quem !== i.dono && 'já ressarcido'].filter(Boolean).join(' · ') : ['Casal', nomeLocal(i.local) || (temLocais() && 'local a definir'), quemPagou(r)].filter(Boolean).join(' · '));
 const opDonosGasto = () => [...opDonos(), ['aberto', 'A classificar depois']];
 const categorias = () => [...new Set([...lista(S.dados, 'media'), ...lista(S.dados, 'gasto')].map((i) => i.cat).concat('Outros'))].sort((a, b) => a.localeCompare(b, 'pt-BR'));
 
@@ -878,7 +878,7 @@ function formReal(k, c, o) {
   const valor = din(o.real ?? o.item.valor), regra = C.pctRegra(c, C.config(S.dados)), definido = c.suporta != null || C.LOCAIS.includes(c.local);
   const q = k === 'fixa' && c.dono === 'casal' ? camposQuem(o.reg || {}, valor, o.reg || !definido ? '' : regra === 100 ? 'p1' : regra === 0 ? 'p2' : '') : null;
   formulario(k === 'fixa' ? `Pagar: ${c.desc}` : `Valor real: ${c.desc}`, [h('p', { class: 'leve' }, `Previsto em ${curta(o.data)}: ${reais(c.valor)}. O valor informado aqui vale só para este mês.`), campo('Valor de verdade (R$)', valor), q && q.no], () => {
-    const v = lerValor(valor.value); if (v === null) return 'Confira o valor.'; const x = q ? q.ler() : {}; if (x.erro) return x.erro; grava({ ...x, id: `pago_${c.id}_${o.chave}`, k: 'pago', conta: c.id, mes: o.chave, valor: v });
+    const v = lerValor(valor.value); if (v === null) return 'Confira o valor.'; const x = q ? q.ler() : c.pagador ? { quem: c.pagador } : {}; if (x.erro) return x.erro; grava({ ...x, id: `pago_${c.id}_${o.chave}`, k: 'pago', conta: c.id, mes: o.chave, valor: v });
   }, { rotulo: k === 'fixa' ? 'Marcar como paga' : 'Confirmar', apagar: o.real !== null && (() => apaga(`pago_${c.id}_${o.chave}`)) });
 }
 function formMedia(m) {
