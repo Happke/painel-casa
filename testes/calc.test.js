@@ -267,3 +267,9 @@ test('regra limitada a um cartão: o mesmo nome em outro cartão fica como está
   assert.deepEqual(C.corrigidas(itens, [r]).map((x) => [x.id, x.novo.dono, x.novo.quem]), [['a', 'p2', 'p1'], ['d', 'p2', 'p1']]);
   assert.equal(C.sugestaoDe({ ...itens.b, sug: 'p1' }, [r]), 'p1');
 });
+test('regra pelo titular do cartão, e local que faltava em despesa já do casal', () => {
+  const b = { k: 'regra', nomes: ['lava tudo'], cat: 'Moradia', corrige: true, define: true }, l = [{ ...b, portador: 'p1', para: 'casal|l2' }, { ...b, portador: 'p2', para: 'p2' }];
+  const g = (x) => ({ k: 'gasto', cartao: true, portador: 'p1', valor: 1000, data: '2026-12-01', desc: 'LAVA TUDO', cat: 'Moradia', dono: 'aberto', ...x });
+  const itens = { a: g(), b: g({ portador: 'p2' }), c: g({ dono: 'casal', local: null }), d: g({ dono: 'casal', local: 'l1' }), e: g({ portador: undefined }) };
+  assert.deepEqual(C.corrigidas(itens, l).map((x) => [x.id, x.novo.dono, x.novo.local, x.novo.quem]), [['a', 'casal', 'l2', 'p1'], ['b', 'p2', undefined, 'p2'], ['c', undefined, 'l2', undefined]]);
+});
