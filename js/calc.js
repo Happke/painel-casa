@@ -401,6 +401,11 @@ export function pontuaisDe(dados) {
   const l = Object.entries(dados.itens).filter(([, g]) => g.k === 'gasto' && !g.x), diz = avaliaPontual(l.map(([, g]) => g), Object.values(dados.itens).filter((m) => m.k === 'media' && !m.x).map((m) => m.cat));
   return l.filter(([, g]) => !g.pontual && !g.pm && !g.parte && g.tot === undefined).map(([id, g]) => ({ id, g, motivo: diz(g) })).filter((x) => x.motivo);
 }
+/** Regra com `corrige`: ao chegar, muda a categoria de tudo o que já está lançado daquela loja, também do que foi classificado à mão. De quem é e onde não mudam. */
+export function corrigidas(itens, regras) {
+  const l = regras.filter((r) => r.corrige && r.cat);
+  return l.length ? Object.entries(itens).filter(([, g]) => g.k === 'gasto' && !g.x).map(([id, g]) => ({ id, g, cat: regraDeNome(l, g.desc)?.cat })).filter((x) => x.cat && x.cat !== x.g.cat) : [];
+}
 /** Para quem sugerir. "titular" é a pessoa do cartão ou da conta. */
 export function sugestaoDe(g, regras) { const r = regraDeNome(regras, g.desc); return r ? (r.para === 'titular' ? g.portador || g.por || '' : r.para) : g.sug || ''; }
 /** Recomeço único da classificação: compras de cartão ou conta classificadas até `ate` voltam a "a classificar", com as sugestões; as de `firmes` ficam como a pessoa explicou.
@@ -411,7 +416,7 @@ export function recomeco(dados, { ate, firmes = {} }) {
     if (g.x || !(g.u <= ate)) continue;
     if (g.k === 'regra' && !g.nomes && g.para !== 'feito') { regras.push({ id, antes: g }); continue; }
     if (g.k !== 'gasto' || !g.cartao || g.parte || g.tot !== undefined) continue;
-    const f = firmes[id], r = regraDeNome(nomes, g.desc), [dono, local] = (f?.para || 'aberto').split('|'), cat = f?.cat || (r?.fixaCat && r.cat) || g.cat;
+    const f = firmes[id], r = regraDeNome(nomes, g.desc), [dono, local] = (f?.para || 'aberto').split('|'), cat = f?.cat || (r?.fixaCat && !r.corrige && r.cat) || g.cat;
     if (dono === g.dono && (dono !== 'casal' || (local || null) === (g.local || null)) && cat === g.cat) continue;
     compras.push({ id, antes: g, depois: { ...g, dono, local: dono === 'casal' ? local || null : undefined, suporta: undefined, cat, man: f ? true : undefined, quem: g.portador || g.quem || null, vp1: undefined, u: ate + 1 } });
   }
