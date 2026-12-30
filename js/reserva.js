@@ -1,24 +1,24 @@
-// Parte reservada: o detalhe dos descontos em folha de cada pessoa, e o que se liga a ele, só abre com a senha do dono.
-// No cofre comum fica cada registro reservado já trancado ("selado") e a soma dos descontos por ciclo ("somadesc").
-import * as K from './cofre.js?v=9';
-import { config, ocorrencias, somaDias, cicloDe } from './calc.js?v=9';
+// Parte reservada: os descontos em folha e as dívidas individuais de cada pessoa só abrem com a senha do dono.
+// No cofre comum fica cada registro reservado já trancado ("selado") e a soma dos descontos por ciclo ("somadesc")
+// e as amortizações já pagas, sem nome nem saldo ("amort").
+import * as K from './cofre.js?v=10';
+import { config, ocorrencias, somaDias, cicloDe, ehParcela } from './calc.js?v=10';
 
 const PESSOAS = ['p1', 'p2'];
-const nome = (t) => String(t || '').trim().toLowerCase();
 
 /** Diz de quem é cada registro reservado. Depois de reservado, o registro leva a marca "so" e não volta a ser comum. */
 export function donos(itens) {
-  const porId = new Map(), nomes = new Map();
-  for (const [id, r] of Object.entries(itens)) if (r.k === 'desconto') {
-    if (r.x) porId.set(id, r.so || 'p1'); // apagado antes desta proteção, quando só a primeira pessoa tinha senha: os pagamentos dele continuam reservados
-    else if (PESSOAS.includes(r.dono)) { porId.set(id, r.so || r.dono); nomes.set(nome(r.desc), r.so || r.dono); }
+  const porId = new Map();
+  for (const [id, r] of Object.entries(itens)) {
+    if (r.k === 'desconto' && r.x) porId.set(id, r.so || 'p1'); // apagado antes desta proteção, quando só a primeira pessoa tinha senha: os pagamentos dele continuam reservados
+    else if (r.so || ((r.k === 'desconto' || (!r.x && ehParcela(r))) && PESSOAS.includes(r.dono))) porId.set(id, r.so || r.dono);
   }
   return (id, r) => {
     if (r.x) return null;
     if (r.so) return r.so;
-    if (r.k === 'desconto') return porId.get(id) || null;
-    if (r.k === 'divida' || r.k === 'atrasado') return nomes.get(nome(r.desc)) || null;
-    if (r.k === 'pago') return porId.get(r.conta) || itens[r.conta]?.so || null;
+    if (r.k === 'desconto' || r.k === 'fixa') return porId.get(id) || null;
+    if (r.k === 'divida' || r.k === 'atrasado') return r.dono === 'casal' ? null : r.dono || 'p1'; // sem dono: cadastrada quando só a primeira pessoa tinha senha
+    if (r.k === 'pago') return porId.get(r.conta) || null;
     if (r.k === 'caixa') return 'p1';
     return null;
   };
@@ -36,8 +36,12 @@ export function prepara(dados, eu, completo = true) {
     const v = descontos.reduce((t, [id, r]) => t + ocorrencias(r, c.ini, c.fim, cfg.inicios[eu] || 1, pagos[id]).reduce((a, o) => a + o.valor, 0), 0);
     if (v) lista.push([c.ini, c.fim, v]);
   }
-  const id = `soma_${eu}`, antes = itens[id];
-  if (lista.length ? JSON.stringify(antes?.lista) !== JSON.stringify(lista) : antes && antes.lista?.length) itens[id] = { k: 'somadesc', dono: eu, lista, u: Math.max(Date.now(), (antes?.u || 0) + 1) };
+  const poe = (id, k, l) => { const antes = itens[id]; if (l.length ? JSON.stringify(antes?.lista) !== JSON.stringify(l) : antes && antes.lista?.length) itens[id] = { k, dono: eu, lista: l, u: Math.max(Date.now(), (antes?.u || 0) + 1) }; };
+  poe(`soma_${eu}`, 'somadesc', lista);
+  // Parcelas de dívida: para o outro vão só a data e o valor do que já foi pago; o previsto não sai daqui.
+  poe(`amort_${eu}`, 'amort', Object.entries(itens).filter(([id, r]) => !r.x && r.dono === eu && ehParcela(r) && pagos[id])
+    .flatMap(([id, r]) => Object.keys(pagos[id]).flatMap((m) => ocorrencias(r, `${m}-01`, `${m}-${String(new Date(Date.UTC(+m.slice(0, 4), +m.slice(5), 0)).getUTCDate()).padStart(2, '0')}`, cfg.inicios[eu] || 1, pagos[id])))
+    .filter((o) => o.real !== null).map((o) => [o.data, o.real]).sort((x, y) => (x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : x[1] - y[1])));
   return { ...dados, itens };
 }
 const contexto = (id, de, u) => `painel:selo:1:${de}:${id}:${u}`;
