@@ -300,3 +300,30 @@ test('conta fixa de um que o outro paga não faz o dono contar como quem já usa
   assert.deepEqual(C.pessoasAtivas({ itens: { eu, f: { ...f, pagador: 'p1' } } }), ['p1']);
   assert.deepEqual(C.pessoasAtivas({ itens: { eu, f } }), ['p1', 'p2']);
 });
+
+test('ciclo que começa no primeiro dia útil', () => {
+  for (const [mes, d] of [['2026-10', '2026-10-01'], ['2026-11', '2026-11-03'], ['2026-12', '2026-12-01'], ['2027-01', '2027-01-04'], ['2027-02', '2027-02-01'], ['2027-05', '2027-05-03'], ['2027-08', '2027-08-02'], ['2033-03', '2033-03-02']]) assert.equal(C.inicioRegra({ inicios: { p2: 1 }, diaUtil: { p2: true } }, 'p2', mes), d);
+  assert.equal(C.diaUtil('2027-03-26'), false); assert.equal(C.diaUtil('2027-05-27'), false); assert.equal(C.diaUtil('2027-02-09'), false); assert.equal(C.diaUtil('2027-02-10'), true);
+  const cfg = { inicios: { p1: 21, p2: 1, nos: 21 }, diaUtil: { p2: true } }, v = (d, c = cfg) => { const x = C.cicloEm(c, 'p2', d); return [x.ini, x.fim, x.n]; };
+  for (const d of ['2026-12-01', '2026-12-30', '2027-01-03']) assert.deepEqual(v(d), ['2026-12-01', '2027-01-03', 34]);
+  assert.deepEqual(v('2027-01-04'), ['2027-01-04', '2027-01-31', 28]);
+  assert.deepEqual(v('2027-01-06', { ...cfg, excecoes: { p2: { '2027-01': '2027-01-06' } } }), ['2027-01-06', '2027-01-31', 26]);
+  assert.deepEqual([C.cicloEm(cfg, 'p1', '2026-12-30').ini, C.cicloEm(cfg, 'nos', '2026-12-30').ini], ['2026-12-21', '2026-12-21']);
+  for (let d = '2025-01-01', c = null; d < '2036-01-01'; d = C.somaDias(d, 1)) { const x = C.cicloEm(cfg, 'p2', d); assert.ok(d >= x.ini && d <= x.fim); if (c && x.ini !== c.ini) assert.equal(x.ini, C.somaDias(c.fim, 1)); c = x; }
+  // O que é mensal conta uma vez em cada ciclo, mesmo vencendo antes do primeiro dia útil.
+  const it = { r: { k: 'receita', dono: 'p2', desc: 'Salário', valor: 100000, dia: 1 }, f: { k: 'fixa', dono: 'p2', desc: 'Conta', valor: 3000, dia: 2 }, g: { k: 'gasto', dono: 'p2', valor: 500, data: '2027-01-02', desc: 'x', cat: 'y' } };
+  const d = base(it, { inicios: { p1: 21, p2: 1, nos: 21 }, diaUtil: { p2: true }, inicio: '2026-12-01' }), t = (ref) => { const x = C.calcular(d, { visao: 'p2', dataRef: ref, hoje: '2026-12-30' }).totais; return [x.receita, x.fixas, x.real]; };
+  assert.deepEqual(t('2026-12-30'), [100000, 3000, 500]); assert.deepEqual(t('2027-01-10'), [100000, 3000, 0]);
+});
+
+test('ciclo no dia 20 ou no dia útil seguinte, com dezembro antes do recesso', () => {
+  const cfg = { inicios: { p1: 20, p2: 1, nos: 20 }, diaUtil: { p1: true, p2: true, nos: true }, recesso: { p1: true, nos: true } };
+  for (const [mes, d] of [['2026-09', '2026-09-21'], ['2026-10', '2026-10-20'], ['2026-11', '2026-11-23'], ['2026-12', '2026-12-18'], ['2027-01', '2027-01-20'], ['2027-02', '2027-02-22'], ['2027-03', '2027-03-22'], ['2027-12', '2027-12-17'], ['2028-12', '2028-12-19']]) assert.equal(C.inicioRegra(cfg, 'p1', mes), d);
+  const v = (d) => { const x = C.cicloEm(cfg, 'p1', d); return [x.ini, x.fim, x.n]; };
+  assert.deepEqual(v('2026-12-30'), ['2026-12-18', '2027-01-19', 33]); assert.deepEqual(v('2027-01-20'), ['2027-01-20', '2027-02-21', 33]); assert.deepEqual(v('2026-12-17'), ['2026-11-23', '2026-12-17', 25]);
+  for (let d = '2025-01-01', c = null; d < '2036-01-01'; d = C.somaDias(d, 1)) { const x = C.cicloEm(cfg, 'p1', d); assert.ok(d >= x.ini && d <= x.fim && x.n >= 23 && x.n <= 40, d); if (c && x.ini !== c.ini) assert.equal(x.ini, C.somaDias(c.fim, 1)); c = x; }
+  // Salário e contas do dia 20 contam uma vez por ciclo, no ciclo que começa ali.
+  const d = base({ r: { k: 'receita', dono: 'p1', desc: 'Salário', valor: 100000, dia: 20 }, f: { k: 'fixa', dono: 'p1', desc: 'Conta', valor: 3000, dia: 19 }, b: { k: 'fixa', dono: 'p1', desc: 'Boleto', valor: 700, data: '2027-01-20' } }, { ...cfg, inicio: '2026-12-18' });
+  const t = (ref) => { const x = C.calcular(d, { visao: 'p1', dataRef: ref, hoje: '2026-12-30' }).totais; return [x.receita, x.fixas]; };
+  assert.deepEqual(['2026-12-30', '2027-01-25', '2027-03-01'].map(t), [[100000, 3000], [100000, 3700], [100000, 3000]]);
+});

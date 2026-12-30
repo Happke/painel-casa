@@ -1,8 +1,8 @@
-import * as C from './calc.js?v=29';
-import * as K from './cofre.js?v=29';
-import * as R from './reserva.js?v=29';
-import { origem, lerNuvem, gravarNuvem, codigoDe, linkPessoal } from './nuvem.js?v=29';
-import { interpretar, sugerirCategoria, textoDoArquivo } from './leitura.js?v=29';
+import * as C from './calc.js?v=30';
+import * as K from './cofre.js?v=30';
+import * as R from './reserva.js?v=30';
+import { origem, lerNuvem, gravarNuvem, codigoDe, linkPessoal } from './nuvem.js?v=30';
+import { interpretar, sugerirCategoria, textoDoArquivo } from './leitura.js?v=30';
 
 const { reais, lerValor, lista } = C;
 const TRANCA_MIN = 15;
@@ -383,7 +383,7 @@ function folhaCaixa() {
     const nome = (r) => r.desc || r.cat || (r.conta && (S.dados.itens[r.conta]?.desc || e.itens[r.conta]?.desc)) || '';
     const mostra = (c, v) => (v === null || v === undefined || v === '' ? 'vazio' : c === 'valor' ? reais(v) : c === 'data' || c === 'venc' ? curta(v) : c === 'dono' ? nomeDono(v) : c === 'local' ? nomeLocal(v) : typeof v === 'object' ? '' : String(v));
     const CAMPOS = { valor: 'valor', data: 'data', venc: 'vencimento', dono: 'de quem é', local: 'local', desc: 'nome', cat: 'categoria', status: 'situação', dia: 'dia' };
-    const muda = (a, d) => { const l = Object.keys(CAMPOS).filter((c) => (a[c] ?? null) !== (d[c] ?? null)).map((c) => `${CAMPOS[c]}: de ${mostra(c, a[c])} para ${mostra(c, d[c])}`); if (d.k === 'config' && JSON.stringify(a.excecoes) !== JSON.stringify(d.excecoes)) l.push(...listaExcecoes(d).map((x) => `${x.quem}: ciclo começa em ${curta(x.data)}`)); return l.join('; ') || 'outros detalhes'; };
+    const muda = (a, d) => { const l = Object.keys(CAMPOS).filter((c) => (a[c] ?? null) !== (d[c] ?? null)).map((c) => `${CAMPOS[c]}: de ${mostra(c, a[c])} para ${mostra(c, d[c])}`); if (d.k === 'config' && JSON.stringify(a.excecoes) !== JSON.stringify(d.excecoes)) l.push(...listaExcecoes(d).map((x) => `${x.quem}: ciclo começa em ${curta(x.data)}`)); if (d.k === 'config') { const regra = (c, q) => { const n = c.inicios?.[q] || 1, u = c.diaUtil?.[q]; return (u && n === 1 ? 'no primeiro dia útil do mês' : `no dia ${n}${u ? ' ou no dia útil seguinte' : ''}`) + (c.recesso?.[q] ? '; em dezembro, antes do recesso' : ''); }; l.push(...['p1', 'p2', 'nos'].filter((q) => regra(a, q) !== regra(d, q)).map((q) => `${nomeCiclo(q)}: o ciclo passa a começar ${regra(d, q)}`)); } return l.join('; ') || 'outros detalhes'; };
     const linha = (r) => !mostraDetalhe({ ...r }) ? `${NOMES[r.k]} (abra a visão individual para ver)` : [NOMES[r.k], r.data && curta(r.data), nome(r), typeof r.valor === 'number' && reais(r.valor), r.k === 'gasto' && nomeDono(r.dono)].filter(Boolean).join(' · ');
     const duv = p.duvidas.map(([id, r, g]) => ({ id, r, g, c: (duvidasMarcadas[`${e.id}:${id}`] ||= h('input', { type: 'checkbox' })) }));
     const gastos = p.novos.map(([, r]) => r).filter((r) => r.k === 'gasto'), outros = p.novos.length - gastos.length;
@@ -990,12 +990,13 @@ async function copia(t, ok) { try { await navigator.clipboard.writeText(t); avis
 function telaAjustes() {
   const cfg = C.config(S.dados);
   const n1 = txt(cfg.nomes.p1), n2 = txt(cfg.nomes.p2), num = (v, min, max) => h('input', { type: 'number', inputmode: 'numeric', value: v, min, max }), i1 = num(cfg.inicios.p1, 1, 28), i2 = num(cfg.inicios.p2, 1, 28), ic = num(cfg.inicios.nos, 1, 28), dv = num(cfg.divisaoP1, 0, 100), tol = num(cfg.tolerancia, 0, 50), rb = escolhe(cfg.rendaBase, [['liquida', 'Líquida, depois dos descontos em folha'], ['bruta', 'Bruta']]), rr = h('input', { type: 'checkbox', checked: !!cfg.rendaRepasse }), e1 = h('p', { class: 'erro', role: 'alert' });
+  const marca = (v) => h('input', { type: 'checkbox', checked: !!v }), u1 = marca(cfg.diaUtil?.p1), u2 = marca(cfg.diaUtil?.p2), uc = marca(cfg.diaUtil?.nos), rec = marca(cfg.recesso?.p1), linhaUtil = (m, t) => h('label', { class: 'marca' }, m, t);
   const acessos = S.acessos.map((a) => S.dados.itens[`acesso_${a.id}`]?.pessoa).filter(Boolean);
   const outro = S.eu === 'p1' ? 'p2' : 'p1';
   return h('div', { class: 'grade' }, h('div', {},
     h('section', { class: 'folha' }, h('h2', {}, 'Pessoas e ciclos'), h('form', { novalidate: true, onsubmit: (ev) => { ev.preventDefault(); const dias = [i1, i2, ic].map((x) => +x.value); if (!dias.every((d) => Number.isInteger(d) && d >= 1 && d <= 28)) { e1.textContent = 'O ciclo pode começar do dia 1 ao 28.'; return; } const p = +dv.value, t = +tol.value; if (dv.value === '' || p < 0 || p > 100 || tol.value === '' || t < 0 || t > 50) { e1.textContent = 'Confira os percentuais.'; return; }
-      grava({ ...S.dados.itens.config, id: 'config', k: 'config', nomes: { p1: n1.value.trim() || 'Pessoa 1', p2: n2.value.trim() || 'Pessoa 2' }, inicios: { p1: dias[0], p2: dias[1], nos: dias[2] }, divisaoP1: p, tolerancia: t, rendaBase: rb.value, rendaRepasse: rr.checked }); avisa('Ajustes salvos.'); } },
-    h('div', { class: 'dois' }, campo('Primeira pessoa', n1), campo('Segunda pessoa', n2), campo('Dia em que o ciclo dela começa', i1), campo('Dia em que o ciclo dela começa', i2)), campo('Dia em que começa o ciclo conjunto', ic), campo(`Despesas do casal sem local definido: parte de ${cfg.nomes.p1} (%)`, dv), campo('Margem para contar como empate (%)', tol), campo('Receita usada para dividir as despesas do casal', rb), h('label', { class: 'marca' }, rr, 'Nessa divisão, contar o repasse mensal como receita de quem recebe'), e1, h('button', { class: 'forte' }, 'Salvar'))),
+      grava({ ...S.dados.itens.config, id: 'config', k: 'config', nomes: { p1: n1.value.trim() || 'Pessoa 1', p2: n2.value.trim() || 'Pessoa 2' }, inicios: { p1: dias[0], p2: dias[1], nos: dias[2] }, diaUtil: { p1: u1.checked, p2: u2.checked, nos: uc.checked }, recesso: { p1: rec.checked, nos: rec.checked }, divisaoP1: p, tolerancia: t, rendaBase: rb.value, rendaRepasse: rr.checked }); avisa('Ajustes salvos.'); } },
+    h('div', { class: 'dois' }, campo('Primeira pessoa', n1), campo('Segunda pessoa', n2), campo('Dia em que o ciclo dela começa', i1), campo('Dia em que o ciclo dela começa', i2)), campo('Dia em que começa o ciclo conjunto', ic), h('p', { class: 'peq' }, 'Se o dia cair em fim de semana ou feriado, começar no dia útil seguinte:'), linhaUtil(u1, cfg.nomes.p1), linhaUtil(u2, cfg.nomes.p2), linhaUtil(uc, 'Conjunto'), linhaUtil(rec, `Em dezembro, ${cfg.nomes.p1} e o conjunto começam no último dia útil antes do recesso judiciário (20/12)`), h('p', { class: 'peq leve' }, 'Contam os feriados nacionais, o Carnaval e Corpus Christi, calculados sozinhos a cada ano. Para mudar só um mês, use “Início diferente em um ciclo”.'), campo(`Despesas do casal sem local definido: parte de ${cfg.nomes.p1} (%)`, dv), campo('Margem para contar como empate (%)', tol), campo('Receita usada para dividir as despesas do casal', rb), h('label', { class: 'marca' }, rr, 'Nessa divisão, contar o repasse mensal como receita de quem recebe'), e1, h('button', { class: 'forte' }, 'Salvar'))),
     h('section', { class: 'folha' }, h('h2', {}, 'Senhas'), h('p', {}, acessos.length > 1 ? 'Cada um já tem a própria senha.' : `Só ${nomeDono(S.eu)} tem senha por enquanto.`), h('div', { class: 'linha' }, h('button', { onclick: () => formSenhaOutro(outro) }, acessos.includes(outro) ? `Refazer a senha de ${nomeDono(outro)}` : `Criar a senha de ${nomeDono(outro)}`), h('button', { onclick: formMinhaSenha }, 'Trocar a minha senha'), h('button', { onclick: () => tranca('Trancado.') }, 'Trancar agora')), S.presos.length > 0 && h('p', {}, h('br'), h('button', { class: 'forte', onclick: formPresos }, 'Recuperar lançamentos presos à senha anterior')), h('p', { class: 'peq leve' }, h('br'), 'Os descontos em folha e as dívidas individuais de cada pessoa abrem só com a senha dela. Nas outras visões entram a soma dos descontos e as parcelas de dívida já pagas.'), h('p', { class: 'peq leve' }, 'Não existe “esqueci a senha”. Se um esquecer, o outro entra e cria uma nova para ele; só os descontos em folha e as dívidas individuais de quem esqueceu precisam ser cadastrados de novo.'))),
   h('div', {}, h('section', { class: 'folha' }, h('h2', {}, 'Início diferente em um ciclo'), h('p', {}, 'Para o mês em que o ciclo começou antes ou depois do dia de sempre. Os outros meses não mudam.'),
     listaExcecoes(cfg).map((x) => h('div', { class: 'par' }, h('div', { class: 'item' }, h('span', {}, `Começa em ${longa(x.data)}`, h('small', {}, `${x.quem} · pela regra, seria ${curta(x.regra)}`))), h('button', { 'aria-label': `Voltar ao padrão: ${x.quem}, ${curta(x.data)}`, onclick: () => { gravaExcecao([x.q], x.mes, null); avisa('Voltou ao dia de sempre.'); } }, 'Tirar'))), h('p', {}, h('br'), h('button', { onclick: formExcecao }, 'Definir outro início'))),
@@ -1006,8 +1007,8 @@ function telaAjustes() {
 const nomeCiclo = (q) => (q === 'nos' ? 'Conjunto' : nomeDono(q));
 /** Exceções em vigor, da mais recente para a mais antiga. */
 function listaExcecoes(cfg) {
-  const { inicios } = C.config(S.dados);
-  return ['p1', 'p2', 'nos'].flatMap((q) => Object.entries(cfg.excecoes?.[q] || {}).filter(([, d]) => d).map(([mes, data]) => ({ q, quem: nomeCiclo(q), mes, data, regra: `${mes}-${String(inicios[q]).padStart(2, '0')}` }))).sort((a, b) => (a.data < b.data ? 1 : -1));
+  const base = { ...C.config(S.dados), ...Object.fromEntries(['inicios', 'diaUtil', 'recesso'].filter((c) => cfg[c]).map((c) => [c, cfg[c]])) };
+  return ['p1', 'p2', 'nos'].flatMap((q) => Object.entries(cfg.excecoes?.[q] || {}).filter(([, d]) => d).map(([mes, data]) => ({ q, quem: nomeCiclo(q), mes, data, regra: C.inicioRegra(base, q, mes) }))).filter((x) => x.data !== x.regra).sort((a, b) => (a.data < b.data ? 1 : -1));
 }
 function gravaExcecao(quais, mes, data) {
   const c = S.dados.itens.config, excecoes = { ...c.excecoes };
@@ -1018,14 +1019,15 @@ function formExcecao() {
   const cfg = C.config(S.dados), hoje = C.hojeLocal(), igual = cfg.inicios.nos === cfg.inicios[S.eu];
   const quem = escolhe(igual ? `${S.eu}+nos` : S.eu, [...(igual ? [[`${S.eu}+nos`, `${nomeDono(S.eu)} e conjunto`]] : []), ['p1', nomeDono('p1')], ['p2', nomeDono('p2')], ['nos', 'Conjunto']]), qual = h('select'), dia = dt(''), res = h('p', { role: 'status' });
   const q0 = () => quem.value.split('+')[0], regra = (n) => { let r = C.cicloDe(cfg.inicios[q0()], hoje); for (let i = 0; i < Math.abs(n); i++) r = C.cicloDe(cfg.inicios[q0()], n > 0 ? C.somaDias(r.fim, 1) : C.somaDias(r.ini, -1)); return r; };
+  const padrao = (r) => C.inicioRegra(cfg, q0(), r.ini.slice(0, 7));
   const com = (r) => ({ ...cfg, excecoes: { ...cfg.excecoes, [q0()]: { ...cfg.excecoes?.[q0()], [r.ini.slice(0, 7)]: dia.value } } });
   const mostra = () => { const r = regra(+qual.value); if (!C.dataValida(dia.value) || Math.abs(C.difDias(r.ini, dia.value)) > C.MAX_DESVIO) { res.textContent = `Escolha uma data de ${curta(C.somaDias(r.ini, -C.MAX_DESVIO))} a ${curta(C.somaDias(r.ini, C.MAX_DESVIO))}.`; return false; }
     const c = C.cicloEm(com(r), q0(), dia.value), a = C.cicloEm(com(r), q0(), C.somaDias(dia.value, -1)); res.textContent = `O ciclo vai de ${curta(c.ini)} a ${curta(c.fim)} (${c.n} dias). O anterior termina em ${curta(a.fim)}.`; return true; };
-  const troca = () => { const v = qual.value || '0'; qual.replaceChildren(...[-1, 0, 1, 2].map((n) => { const r = regra(n); return h('option', { value: n, selected: String(n) === v }, `${n === 0 ? 'Atual: ' : ''}${curta(r.ini)} a ${curta(r.fim)}`); })); data(); };
+  const troca = () => { const v = qual.value || '0'; qual.replaceChildren(...[-1, 0, 1, 2].map((n) => { const r = regra(n); return h('option', { value: n, selected: String(n) === v }, `${n === 0 ? 'Atual: ' : ''}${curta(padrao(r))} a ${curta(C.somaDias(padrao(regra(n + 1)), -1))}`); })); data(); };
   const data = () => { dia.value = C.cicloEm(cfg, q0(), regra(+qual.value).fim).ini; mostra(); };
   quem.addEventListener('change', troca); qual.addEventListener('change', data); dia.addEventListener('change', mostra); troca();
   formulario('Outro início de ciclo', [campo('Ciclo de quem', quem), campo('Qual ciclo, pela regra', qual), campo('Começa em', dia), res, h('p', { class: 'peq leve' }, 'Receitas, descontos e contas do mês continuam contando uma vez só. As compras seguem a data de cada uma.')], () => {
-    if (!mostra()) return 'Confira a data.'; const r = regra(+qual.value); gravaExcecao(quem.value.split('+'), r.ini.slice(0, 7), dia.value === r.ini ? null : dia.value); avisa('Início do ciclo salvo.');
+    if (!mostra()) return 'Confira a data.'; const r = regra(+qual.value); gravaExcecao(quem.value.split('+'), r.ini.slice(0, 7), dia.value === padrao(r) ? null : dia.value); avisa('Início do ciclo salvo.');
   });
 }
 function formPresos() {
