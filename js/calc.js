@@ -70,8 +70,12 @@ export function parteDe(valor, item, visao, cfg, reg) {
   return visao === 'p1' ? p1 : valor - p1;
 }
 
+/** Parcela de dívida individual: o cadastro só interessa ao dono; para o outro aparece apenas o que foi pago. */
+export const ehParcela = (r) => r.k === 'fixa' && !r.transf && (r.dono === 'p1' || r.dono === 'p2') && (r.parcela ?? (/d[ií]vida|empr[eé]stimo|financiamento|renegocia/i.test(`${r.cat || ''} ${r.desc || ''}`) && !/previd[eê]ncia/i.test(r.desc || '')));
+
 /** Datas em que uma conta mensal (ou única) cai no intervalo. No máximo uma por mês do calendário. */
 export function ocorrencias(item, ini, fim, diaPadrao, pagos = {}) {
+  if (item.k === 'amort') return item.lista.filter(([d]) => d >= ini && d <= fim).map(([d, v]) => ({ data: d, chave: d.slice(0, 7), real: v, valor: v }));
   if (item.k === 'somadesc') { // soma pronta por ciclo; se o ciclo mudou depois dela, vale a do ciclo que contém esta data
     const s = item.lista.find(([a, b]) => a === ini && b === fim) || item.lista.find(([a, b]) => a <= ini && ini <= b);
     return s ? [{ data: ini, chave: ini.slice(0, 7), real: null, valor: s[2] }] : [];
@@ -105,9 +109,20 @@ export function ehDesconto(dados) {
   return (i) => (i.k === 'somadesc' ? !det[i.dono] || !!fechado[i.dono] : i.k === 'desconto' && !fechado[i.dono]);
 }
 
+/** Amortizações de dívida individual: o dono, na visão dele, vê as próprias parcelas; em todo o resto, só os pagamentos feitos, sem nome nem saldo. */
+function parcelas(dados, visao) {
+  const fechado = {}, pronta = {};
+  for (const i of Object.values(dados.itens)) if (!i.x) { if (i.k === 'selado') fechado[i.de] = true; if (i.k === 'amort') pronta[i.dono] = true; }
+  const soPagos = (dono) => visao !== dono || !!fechado[dono];
+  return {
+    entra: (i) => (i.k === 'amort' ? soPagos(i.dono) : i.k === 'fixa' && !(ehParcela(i) && soPagos(i.dono) && pronta[i.dono])),
+    mostra: (o) => (o.item.k === 'amort' ? { ...o, item: { ...o.item, desc: 'Amortização de dívida', cat: 'Dívidas' } } : !ehParcela(o.item) || !soPagos(o.item.dono) ? o : o.real === null ? null : { ...o, item: { k: 'amort', dono: o.item.dono, desc: 'Amortização de dívida', cat: 'Dívidas' } }),
+  };
+}
+
 /** Quais pessoas já usam o painel (têm algum gasto, conta ou receita própria). */
 export function pessoasAtivas(dados) {
-  const usa = (p) => Object.values(dados.itens).some((i) => !i.x && i.dono === p && !i.cartao && ['receita', 'desconto', 'fixa', 'media', 'gasto', 'dia'].includes(i.k)) // compra importada de fatura (cartao) não prova uso;
+  const usa = (p) => Object.values(dados.itens).some((i) => !i.x && i.dono === p && !i.cartao && !ehParcela(i) && ['receita', 'desconto', 'somadesc', 'fixa', 'media', 'gasto', 'dia'].includes(i.k)) // compra importada de fatura (cartao) não prova uso;
   const a = ['p1', 'p2'].filter(usa);
   return a.length ? a : ['p1'];
 }
@@ -236,15 +251,15 @@ export function calcular(dados, { visao, dataRef, filtro = 'tudo', hoje }) {
   const participa = (dono) => visao === 'nos' || dono === visao || dono === 'casal';
   const padrao = (dono) => cfg.inicios[dono === 'casal' ? 'nos' : dono] || 1;
   const { pagos, regs } = pagamentos(dados);
-  const desc = ehDesconto(dados);
-  const abre = (tipo) => Object.entries(dados.itens).filter(([, i]) => (tipo === 'desconto' ? desc(i) : i.k === tipo) && !i.x && participa(i.dono)).flatMap(([id, i]) =>
+  const desc = ehDesconto(dados), parc = parcelas(dados, visao);
+  const abre = (tipo) => Object.entries(dados.itens).filter(([, i]) => (tipo === 'desconto' ? desc(i) : tipo === 'fixa' ? parc.entra(i) : i.k === tipo) && !i.x && participa(i.dono)).flatMap(([id, i]) =>
     ocorrencias(i, ciclo.ini, ciclo.fim, padrao(i.dono), pagos[id]).map((o) => { const reg = regs[id]?.[o.chave]; return { ...o, item: i, reg, parte: parte(o.valor, i, reg) }; }).filter(minha));
   const soma = (l) => l.reduce((t, o) => t + o.parte, 0);
 
   // Dinheiro que passa de um para o outro: despesa de quem paga, receita de quem recebe, nada no conjunto.
   const recebidas = visao === 'nos' ? [] : Object.entries(dados.itens).filter(([, i]) => i.k === 'fixa' && !i.x && i.transf && i.dono !== visao && i.dono !== 'casal')
     .flatMap(([id, i]) => ocorrencias(i, ciclo.ini, ciclo.fim, padrao(i.dono), pagos[id]).map((o) => ({ ...o, item: i, parte: o.valor })));
-  const receitas = [...abre('receita'), ...recebidas], descontos = abre('desconto'), fixas = abre('fixa').filter((f) => !(visao === 'nos' && f.item.transf));
+  const receitas = [...abre('receita'), ...recebidas], descontos = abre('desconto'), fixas = abre('fixa').map(parc.mostra).filter((f) => f && !(visao === 'nos' && f.item.transf));
   const gastos = vivos(dados, 'gasto').filter((g) => participa(donoNaConta(g)) && g.data >= ciclo.ini && g.data <= ciclo.fim)
     .map((g) => { const dono = donoNaConta(g); return { item: g, reg: g, dono, data: g.data, valor: g.valor, parte: parte(g.valor, dono === g.dono ? g : { ...g, dono }, g) }; }).filter(minha);
   const totReceita = soma(receitas), totDescontos = soma(descontos), totFixas = soma(fixas);
@@ -355,8 +370,8 @@ export function planejaEntrada(dados, novo, estrito) {
   const limpa = ({ u, ...r }) => JSON.stringify(Object.entries(r).filter(([, v]) => v !== undefined).sort(([a], [b]) => (a < b ? -1 : 1)));
   for (const [id, r] of Object.entries(novo)) {
     const a = dados.itens[id];
-    if (r.x) { if (a && !a.x) { if (r.k === 'gasto' && a.cartao && a.dono !== 'aberto') p.mantidos.push([id, a]); else { p.regs.push({ id, k: a.k, x: true }); p.retirados.push([id, a]); } } else if (!a && !estrito) p.regs.push({ id, k: r.k, x: true }); continue; }
     if (a?.k === 'selado' && !a.x) { p.mantidos.push([id, r]); continue; } // detalhe trancado que esta senha não abre
+    if (r.x) { if (a && !a.x) { if (r.k === 'gasto' && a.cartao && a.dono !== 'aberto') p.mantidos.push([id, a]); else { p.regs.push({ id, k: a.k, x: true }); p.retirados.push([id, a]); } } else if (!a && !estrito) p.regs.push({ id, k: r.k, x: true }); continue; }
     if (a && ((estrito && a.x) || (r.k === 'gasto' && r.cartao && (a.x || a.dono !== 'aberto')))) { p.mantidos.push([id, a.x ? r : a]); continue; }
     const base = a?.x ? {} : a || {};
     if (base.k && base.k !== r.k) throw new Error('formato');

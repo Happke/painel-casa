@@ -8,12 +8,12 @@ const base = () => ({ versao: 1, itens: { config: { k: 'config', inicio: '2026-1
 const tot = (d, visao) => C.calcular(d, { visao, dataRef: '2026-12-30', hoje: '2026-12-30' }).totais;
 test('o outro vê só a soma, e os totais são iguais para os dois', async () => {
   const priv = K.novaChave(), d = R.prepara(base(), 'p1'), fora = await R.selar(d, 'p1', priv, new Map()), txt = JSON.stringify(fora);
-  assert.ok(!/Acordo|Imposto|"valor":(7777|8888|555555|20000)\b|segredo/.test(txt)); assert.match(txt, /Banco/);
+  assert.ok(!/Acordo|Imposto|"valor":(7777|8888|555555|20000)\b|segredo/.test(txt)); assert.ok(!/Banco/.test(txt));
   for (const v of ['p1', 'nos']) assert.deepEqual([tot(fora, v).descontos, tot(fora, v).liquido, tot(fora, v).limiteHoje], [tot(d, v).descontos, tot(d, v).liquido, tot(d, v).limiteHoje]);
   assert.equal(tot(d, 'p1').descontos, 28888);
   const outro = await R.desselar(fora, 'p2', K.novaChave(), new Map()); assert.equal(outro.presos, 0); assert.ok(K.iguais(outro.dados, fora));
   const volta = await R.desselar(fora, 'p1', priv, new Map()); assert.ok(K.iguais(volta.dados, d)); assert.equal(volta.aberto, false); assert.ok(K.iguais(R.prepara(volta.dados, 'p1'), d));
-  const semChave = await R.desselar(fora, 'p1', K.novaChave(), new Map()); assert.equal(semChave.presos, 5); assert.equal(tot(semChave.dados, 'p1').descontos, 28888);
+  const semChave = await R.desselar(fora, 'p1', K.novaChave(), new Map()); assert.equal(semChave.presos, 6); assert.equal(tot(semChave.dados, 'p1').descontos, 28888);
 });
 test('a marca de reservado permanece, e só o que mudou é trancado de novo', async () => {
   const priv = K.novaChave(), c = new Map(), d = R.prepara(base(), 'p1'), a = await R.selar(d, 'p1', priv, c), e = { ...d, itens: { ...d.itens, d2: { k: 'desconto', x: true, u: 9 } } }, p = R.prepara(e, 'p1'), b = await R.selar(p, 'p1', priv, c);
@@ -42,4 +42,29 @@ test('versão antiga não abre o cofre com parte reservada; a nova abre os dois'
 test('a posição do carimbo não conta como mudança; detalhe trancado não é sobrescrito por importação', () => {
   assert.ok(K.iguais({ itens: { a: { k: 'gasto', u: 1, valor: 2 } } }, { itens: { a: { k: 'gasto', valor: 2, u: 1 } } })); assert.ok(!K.iguais({ itens: { a: { u: 1, valor: 2 } } }, { itens: { a: { valor: 3, u: 1 } } }));
   const p = C.planejaEntrada({ itens: { d1: { k: 'selado', de: 'p1', iv: 'x', ct: 'y', u: 1 } } }, { d1: { k: 'desconto', dono: 'p1', desc: 'X', valor: 1 } }, false); assert.equal(p.regs.length, 0); assert.equal(p.mantidos.length, 1);
+});
+test('dívidas, atrasados e parcelas individuais não saem abertos; o outro vê só a amortização paga', async () => {
+  const b = base(); Object.assign(b.itens, { at: { k: 'atrasado', desc: 'Fatura Velha', valor: 4321, obs: 'resto', u: 1 }, dc: { k: 'divida', dono: 'casal', desc: 'Reforma da Casa', valor: 1500, u: 1 }, dp: { k: 'divida', dono: 'p2', desc: 'Da Bia', valor: 10, u: 1 },
+    f1: { k: 'fixa', dono: 'p1', desc: 'Credor Zeta', cat: 'Dívidas e previdência', valor: 3131, dia: 25, status: 'ativa', u: 1 }, f2: { k: 'fixa', dono: 'p1', desc: 'Credor Ypsilon', cat: 'Dívidas', valor: 6161, dia: 5, status: 'suspensa', u: 1 }, f3: { k: 'fixa', dono: 'p1', desc: 'Previdência', cat: 'Dívidas e previdência', valor: 10, dia: 5, u: 1 }, f4: { k: 'fixa', dono: 'p1', desc: 'Academia', cat: 'Saúde', valor: 90, dia: 5, u: 1 } });
+  const priv = K.novaChave(), calc = (d, v) => C.calcular(d, { visao: v, dataRef: '2026-12-30', hoje: '2026-12-30' }), fix = (d, v) => calc(d, v).totais.fixas;
+  let d = R.prepara(b, 'p1'), fora = await R.selar(d, 'p1', priv, new Map()), t = JSON.stringify(fora);
+  assert.ok(!/Fatura Velha|resto|Banco|Zeta|Ypsilon|3131|6161|4321/.test(t)); assert.match(t, /Reforma da Casa/); assert.match(t, /Previdência/); assert.equal(d.itens.dp.so, undefined);
+  assert.deepEqual([fix(d, 'p1'), fix(d, 'nos'), fix(fora, 'nos'), fix(fora, 'p1')], [3231, 100, 100, 100]);
+  d.itens.pf = { k: 'pago', conta: 'f1', mes: '2026-12', valor: 3000, u: 5 }; d = R.prepara(d, 'p1'); fora = await R.selar(d, 'p1', priv, new Map()); t = JSON.stringify(fora);
+  assert.deepEqual([fix(d, 'p1'), fix(d, 'nos'), fix(fora, 'nos'), fix(fora, 'p1')], [3100, 3100, 3100, 3100]); assert.ok(!/Zeta|3131/.test(t)); assert.deepEqual(fora.itens.amort_p1.lista, [['2026-12-25', 3000]]);
+  for (const x of [d, fora]) assert.ok(calc(x, 'nos').fixas.some((f) => f.item.desc === 'Amortização de dívida' && f.item.valor === undefined)); assert.ok(!calc(d, 'nos').fixas.some((f) => /Zeta/.test(f.item.desc)));
+  const volta = await R.desselar(fora, 'p1', priv, new Map()); assert.ok(K.iguais(volta.dados, d)); assert.ok(K.iguais(R.prepara(volta.dados, 'p1'), d));
+  // para a outra pessoa vale o mesmo
+  const pb = K.novaChave(), dois = await R.selar(R.prepara(fora, 'p2'), 'p2', pb, new Map()); assert.ok(!/Da Bia/.test(JSON.stringify(dois))); assert.equal((await R.desselar(dois, 'p1', priv, new Map())).dados.itens.dp.k, 'selado');
+});
+test('formato do cofre: abre os três e informa qual era', async () => {
+  const bruta = K.novaChave(), a = await K.novoAcesso(bruta, 'senha-da-ana-longa', V, K.novaChave()), d = { versao: 1, itens: {} };
+  for (const f of [1, 2, 3]) { const r = await K.abrirComSenha({ acessos: [a], dados: await K.fecharDados(bruta, d, 16384, `painel:dados:${f}`) }, 'senha-da-ana-longa'); assert.equal(r.formato, f); }
+});
+test('empate entre aberto e trancado: vence o trancado; importação não apaga o trancado; previsão não muda quem está ativo', () => {
+  const s = { k: 'selado', de: 'p2', iv: 'a', ct: 'b', u: 5 }, c = { k: 'desconto', por: 'p1', dono: 'p2', valor: 1, u: 5 };
+  for (const [a, b] of [[s, c], [c, s]]) assert.equal(K.juntar({ itens: { d: a } }, { itens: { d: b } }).itens.d.k, 'selado');
+  const p = C.planejaEntrada({ itens: { d: s } }, { d: { k: 'divida', x: true } }, false); assert.equal(p.regs.length, 0);
+  const b = base(); b.itens.pp = { k: 'fixa', dono: 'p2', desc: 'Z', cat: 'Dívidas', valor: 5, dia: 1, u: 1 }; assert.deepEqual(C.pessoasAtivas(b), ['p1']);
+  assert.ok(C.ehParcela({ k: 'fixa', dono: 'p1', cat: 'Bancos', desc: 'Empréstimo novo' })); assert.ok(!C.ehParcela({ k: 'fixa', dono: 'p1', cat: 'Dívidas', parcela: false }));
 });

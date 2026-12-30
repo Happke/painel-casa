@@ -48,14 +48,18 @@ export async function abrirDados(bruta, cx, contexto = 'painel:dados:1') {
 }
 
 // Cofre com parte reservada usa outro contexto: páginas antigas, que não a conhecem, não o abrem nem gravam por cima.
-const DADOS2 = 'painel:dados:2';
-export const abrirCofre = (bruta, cx) => abrirDados(bruta, cx, DADOS2).catch(() => abrirDados(bruta, cx));
+// 1: sem parte reservada; 2: descontos reservados; 3: também as dívidas individuais.
+export const FORMATO = 3;
+export async function abrirCofre(bruta, cx) { return (await abrirFormato(bruta, cx)).dados; }
+async function abrirFormato(bruta, cx) {
+  for (let f = FORMATO; ; f--) try { return { dados: await abrirDados(bruta, cx, `painel:dados:${f}`), formato: f }; } catch (e) { if (f === 1) throw e; }
+}
 
 export const trancarSelo = (priv, registro, contexto) => fecharDados(priv, registro, 1024, contexto);
 export const abrirSelo = (priv, selo, contexto) => abrirDados(priv, selo, contexto);
 
 export async function montarCofre(bruta, acessos, dados) {
-  return JSON.stringify({ painel: 1, acessos, dados: await fecharDados(bruta, dados, BLOCO, acessos.some((a) => a.reserva) ? DADOS2 : undefined) });
+  return JSON.stringify({ painel: 1, acessos, dados: await fecharDados(bruta, dados, BLOCO, `painel:dados:${acessos.some((a) => a.reserva) ? FORMATO : 1}`) });
 }
 export function lerCofre(texto) {
   const c = JSON.parse(texto);
@@ -69,7 +73,7 @@ export async function abrirComSenha(cofre, senha) {
     let bruta, chave, priv = null;
     try { chave = await chaveDaSenha(senha, deB64(a.sal), a.voltas); bruta = await abre(chave, a, `painel:acesso:1:${a.id}:${a.voltas}`); } catch { continue; }
     if (a.reserva) try { priv = await abre(chave, a.reserva, `painel:reserva:1:${a.id}:${a.voltas}`); } catch { /* o cofre comum abre mesmo assim */ }
-    return { bruta, priv, acesso: a.id, dados: await abrirCofre(bruta, cofre.dados) };
+    return { bruta, priv, acesso: a.id, ...(await abrirFormato(bruta, cofre.dados)) };
   }
   return null;
 }
@@ -89,7 +93,9 @@ export function juntar(a, b) {
   const itens = { ...a.itens };
   for (const [id, r] of Object.entries(b.itens)) {
     const atual = itens[id];
-    if (!atual || r.u > atual.u || (r.u === atual.u && texto(r) > texto(atual))) itens[id] = r;
+    // Empate: o registro trancado vence o mesmo registro ainda aberto, para nenhum aparelho o devolver aberto ao cofre.
+    const fr = r.k === 'selado', fa = atual?.k === 'selado';
+    if (!atual || r.u > atual.u || (r.u === atual.u && (fr !== fa ? fr : texto(r) > texto(atual)))) itens[id] = r;
   }
   return { versao: 1, itens };
 }
