@@ -15,3 +15,9 @@ test('junção: vale a alteração mais nova e nenhum lançamento some', () => {
   const j = K.juntar(a, b); assert.deepEqual(Object.keys(j.itens).sort(), ['m', 'so_a', 'so_b', 'x']); assert.equal(j.itens.x.v, 2); assert.ok(K.iguais(j, K.juntar(b, a)));
 });
 test('senhas: fracas recusadas, sugerida aceita', () => { assert.ok(K.problemaSenha('curta')); assert.ok(K.problemaSenha('aaaaaaaaaaaaaaaaaaa')); for (let i = 0; i < 200; i++) assert.equal(K.problemaSenha(K.sugerirSenha()), null); });
+test('caixa de entrada: só a chave do painel abre; envio alterado ou trocado é recusado', async () => {
+  const par = await K.novoPar(), outro = await K.novoPar(), e = await K.trancarEnvio(par.pub, 'e1', dados);
+  assert.ok(!/Padaria|1234|gasto/.test(JSON.stringify(e))); assert.deepEqual(await K.abrirEnvio(par, e), dados);
+  await assert.rejects(K.abrirEnvio(outro, e)); await assert.rejects(K.abrirEnvio(par, { ...e, id: 'e2' }));
+  const x = K.deB64(e.ct); x[3] ^= 1; await assert.rejects(K.abrirEnvio(par, { ...e, ct: K.b64(x) }));
+});

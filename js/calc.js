@@ -321,3 +321,33 @@ const palavras = (t) => String(t).normalize('NFD').replace(/[\u0300-\u036f]/g, '
 export const pareceFixa = (dados, i) => { const l = palavras(i.desc); return vivos(dados, 'fixa').find((f) => (!f.status || f.status === 'ativa') && Math.abs(f.valor - i.valor) <= f.valor * 0.25 && palavras(f.desc).some((n) => !GENERICAS.has(n) && l.some((p) => p === n || (n.length > 3 && p.startsWith(n))))); };
 export const mesmaCompra = (a, b) => a.data === b.data && a.valor === b.valor && a.desc.trim().toLowerCase() === b.desc.trim().toLowerCase();
 
+/** O que um conjunto de dados recebido mudaria no painel, já completado com o que existe. Nada é gravado aqui.
+ *  estrito (caixa de entrada): o que foi apagado no painel continua apagado e o resultado precisa estar completo. */
+export function planejaEntrada(dados, novo, estrito) {
+  const p = { regs: [], novos: [], alterados: [], retirados: [], repetidas: [], mantidos: [] };
+  const usados = new Set(), meus = Object.entries(dados.itens).filter(([id, g]) => g.k === 'gasto' && !g.x && !(id in novo));
+  const limpa = ({ u, ...r }) => JSON.stringify(Object.entries(r).filter(([, v]) => v !== undefined).sort(([a], [b]) => (a < b ? -1 : 1)));
+  for (const [id, r] of Object.entries(novo)) {
+    const a = dados.itens[id];
+    if (r.x) { if (a && !a.x) { if (r.k === 'gasto' && a.cartao && a.dono !== 'aberto') p.mantidos.push([id, a]); else { p.regs.push({ id, k: a.k, x: true }); p.retirados.push([id, a]); } } else if (!a && !estrito) p.regs.push({ id, k: r.k, x: true }); continue; }
+    if (a && ((estrito && a.x) || (r.k === 'gasto' && r.cartao && (a.x || a.dono !== 'aberto')))) { p.mantidos.push([id, a.x ? r : a]); continue; }
+    const base = a?.x ? {} : a || {};
+    if (base.k && base.k !== r.k) throw new Error('formato');
+    const d = { ...base, ...(base.quem === 'dois' && 'valor' in r && r.valor !== base.valor ? { quem: null, vp1: undefined } : {}), ...r }; delete d.u;
+    if (estrito) confereRegistro(d);
+    if (r.k === 'gasto' && !base.k && r.desc) {
+      const igual = meus.find(([gid, g]) => !usados.has(gid) && mesmaCompra(g, r));
+      if (igual) { usados.add(igual[0]); p.repetidas.push([id, r]); continue; }
+    }
+    if (base.k && limpa(base) === limpa(d)) continue;
+    p.regs.push({ ...d, id });
+    if (base.k) p.alterados.push([id, base, d]); else p.novos.push([id, d]);
+  }
+  return p;
+}
+function confereRegistro(r) {
+  const texto = (v) => typeof v === 'string' && v.trim() !== '', valor = Number.isSafeInteger(r.valor), dono = ['p1', 'p2', 'casal', 'aberto'].includes(r.dono), dia = (v) => typeof v === 'string' && dataValida(v);
+  const ok = { gasto: () => valor && dono && texto(r.desc) && texto(r.cat) && dia(r.data), receita: () => valor && dono && texto(r.desc), desconto: () => valor && dono && texto(r.desc), fixa: () => valor && dono && texto(r.desc),
+    media: () => valor && dono && texto(r.cat), dia: () => dono, pago: () => valor && texto(r.conta) && texto(r.mes), atrasado: () => valor && texto(r.desc) && (!r.venc || dia(r.venc)), divida: () => valor && texto(r.desc), regra: () => texto(r.loja) && texto(r.para), config: () => true }[r.k];
+  if (!ok?.()) throw new Error('formato');
+}

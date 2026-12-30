@@ -157,3 +157,10 @@ test('nome da loja e conta fixa reconhecida', () => {
   assert.ok(C.pareceFixa(c, { desc: 'MODELO.COM', valor: 5000 })); assert.ok(C.pareceFixa(c, { desc: 'ABC SA', valor: 5100 })); assert.ok(!C.pareceFixa(c, { desc: 'SUPERMERCADO X', valor: 9000 }));
   assert.notEqual(C.chaveLoja('MERCADOLIVRE*LOJAA'), C.chaveLoja('MERCADOLIVRE*LOJAB'));
 });
+test('entrada de dados: mostra o que muda, não repete, não desfaz e recusa incompletos', () => {
+  const d = base({ a: { ...g('2026-12-22', 7777), u: 5 }, b: { k: 'gasto', x: true, u: 5 }, c: { ...g('2026-12-23', 900, 'p2'), cartao: true }, m: { ...g('2026-12-24', 300), desc: 'Manual' }, f: { k: 'fixa', u: 1, dono: 'p1', desc: 'Conta', valor: 100, dia: 3 } });
+  const p = C.planejaEntrada(d, { a: { k: 'gasto', valor: 1000 }, b: g('2026-12-22', 50), c: { ...g('2026-12-23', 900, 'aberto'), cartao: true }, z: { ...g('2026-12-24', 300), desc: 'Manual' }, n: g('2026-12-25', 40), f: { k: 'fixa', valor: 100 } }, true);
+  assert.deepEqual([p.alterados.map(([id, x, y]) => [id, x.valor, y.valor]), p.mantidos.map(([id]) => id), p.repetidas.map(([id]) => id), p.novos.map(([id]) => id), p.regs.map((r) => r.id)], [[['a', 7777, 1000]], ['b', 'c'], ['z'], ['n'], ['a', 'n']]);
+  assert.throws(() => C.planejaEntrada(d, { q: { k: 'gasto', valor: 10 } }, true)); assert.throws(() => C.planejaEntrada(d, { a: { k: 'fixa', valor: 1 } }, true));
+  assert.deepEqual(C.planejaEntrada(d, { c: { k: 'gasto', x: true } }, true).regs, []);
+});

@@ -86,3 +86,24 @@ export const iguais = (a, b) => {
   const ka = Object.keys(a.itens), kb = Object.keys(b.itens);
   return ka.length === kb.length && ka.every((k) => b.itens[k] && JSON.stringify(a.itens[k]) === JSON.stringify(b.itens[k]));
 };
+
+/* Caixa de entrada: quem tem o código público só consegue trancar; só quem abre o cofre (onde fica a parte privada) destranca.
+   Cada envio usa um par de chaves próprio, que é descartado: ECDH P-256 + HKDF-SHA-256 + AES-256-GCM. */
+const CURVA = { name: 'ECDH', namedCurve: 'P-256' };
+export async function novoPar() {
+  const p = await crypto.subtle.generateKey(CURVA, true, ['deriveBits']);
+  return { pub: b64(new Uint8Array(await crypto.subtle.exportKey('raw', p.publicKey))), priv: b64(new Uint8Array(await crypto.subtle.exportKey('pkcs8', p.privateKey))) };
+}
+async function chaveDoEnvio(priv, pubOutro, id, epk, pub) {
+  const outro = await crypto.subtle.importKey('raw', deB64(pubOutro), CURVA, false, []);
+  const base = await crypto.subtle.importKey('raw', await crypto.subtle.deriveBits({ name: 'ECDH', public: outro }, priv, 256), 'HKDF', false, ['deriveBits']);
+  return new Uint8Array(await crypto.subtle.deriveBits({ name: 'HKDF', hash: 'SHA-256', salt: new Uint8Array(32), info: cod.encode(`painel:caixa:1:${id}:${epk}:${pub}`) }, base, 256));
+}
+export async function trancarEnvio(pub, id, dados) {
+  const p = await crypto.subtle.generateKey(CURVA, true, ['deriveBits']), epk = b64(new Uint8Array(await crypto.subtle.exportKey('raw', p.publicKey)));
+  return { id, epk, ...(await fecharDados(await chaveDoEnvio(p.privateKey, pub, id, epk, pub), dados)) };
+}
+export async function abrirEnvio({ pub, priv }, envio) {
+  const chave = await crypto.subtle.importKey('pkcs8', deB64(priv), CURVA, false, ['deriveBits']);
+  return abrirDados(await chaveDoEnvio(chave, envio.epk, envio.id, envio.epk, pub), envio);
+}
