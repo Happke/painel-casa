@@ -1,8 +1,8 @@
-import * as C from './calc.js?v=31';
-import * as K from './cofre.js?v=31';
-import * as R from './reserva.js?v=31';
-import { origem, lerNuvem, gravarNuvem, codigoDe, linkPessoal } from './nuvem.js?v=31';
-import { interpretar, sugerirCategoria, textoDoArquivo } from './leitura.js?v=31';
+import * as C from './calc.js?v=32';
+import * as K from './cofre.js?v=32';
+import * as R from './reserva.js?v=32';
+import { origem, lerNuvem, gravarNuvem, codigoDe, linkPessoal } from './nuvem.js?v=32';
+import { interpretar, sugerirCategoria, textoDoArquivo } from './leitura.js?v=32';
 
 const { reais, lerValor, lista } = C;
 const TRANCA_MIN = 15;
@@ -383,7 +383,7 @@ function folhaCaixa() {
     const nome = (r) => r.desc || r.cat || (r.conta && (S.dados.itens[r.conta]?.desc || e.itens[r.conta]?.desc)) || '';
     const mostra = (c, v) => (v === null || v === undefined || v === '' ? 'vazio' : c === 'valor' ? reais(v) : c === 'data' || c === 'venc' ? curta(v) : c === 'dono' ? nomeDono(v) : c === 'local' ? nomeLocal(v) : typeof v === 'object' ? '' : String(v));
     const CAMPOS = { valor: 'valor', data: 'data', venc: 'vencimento', dono: 'de quem é', local: 'local', desc: 'nome', cat: 'categoria', status: 'situação', dia: 'dia' };
-    const muda = (a, d) => { const l = Object.keys(CAMPOS).filter((c) => (a[c] ?? null) !== (d[c] ?? null)).map((c) => `${CAMPOS[c]}: de ${mostra(c, a[c])} para ${mostra(c, d[c])}`); if (d.k === 'config' && JSON.stringify(a.excecoes) !== JSON.stringify(d.excecoes)) l.push(...listaExcecoes(d).map((x) => `${x.quem}: ciclo começa em ${curta(x.data)}`)); if (d.k === 'config') { const regra = (c, q) => { const n = c.inicios?.[q] || 1, u = c.diaUtil?.[q]; return (u && n === 1 ? 'no primeiro dia útil do mês' : `no dia ${n}${u ? ' ou no dia útil seguinte' : ''}`) + (c.recesso?.[q] ? '; em dezembro, antes do recesso' : ''); }; l.push(...['p1', 'p2', 'nos'].filter((q) => regra(a, q) !== regra(d, q)).map((q) => `${nomeCiclo(q)}: o ciclo passa a começar ${regra(d, q)}`)); } return l.join('; ') || 'outros detalhes'; };
+    const muda = (a, d) => { const l = Object.keys(CAMPOS).filter((c) => (a[c] ?? null) !== (d[c] ?? null)).map((c) => `${CAMPOS[c]}: de ${mostra(c, a[c])} para ${mostra(c, d[c])}`); if (d.k === 'config' && JSON.stringify(a.excecoes) !== JSON.stringify(d.excecoes)) l.push(...listaExcecoes(d).map((x) => `${x.quem}: ciclo começa em ${curta(x.data)}`)); if (d.k === 'config') { l.push(...['p1', 'p2'].filter((q) => C.cobertoAte(a, q) !== C.cobertoAte(d, q) && C.cobertoAte(d, q)).map((q) => `${nomeDono(q)}: extratos lançados até ${curta(C.cobertoAte(d, q))}; antes disso, dia sem compra conta como zero`)); const regra = (c, q) => { const n = c.inicios?.[q] || 1, u = c.diaUtil?.[q]; return (u && n === 1 ? 'no primeiro dia útil do mês' : `no dia ${n}${u ? ' ou no dia útil seguinte' : ''}`) + (c.recesso?.[q] ? '; em dezembro, antes do recesso' : ''); }; l.push(...['p1', 'p2', 'nos'].filter((q) => regra(a, q) !== regra(d, q)).map((q) => `${nomeCiclo(q)}: o ciclo passa a começar ${regra(d, q)}`)); } return l.join('; ') || 'outros detalhes'; };
     const linha = (r) => !mostraDetalhe({ ...r }) ? `${NOMES[r.k]} (abra a visão individual para ver)` : [NOMES[r.k], r.data && curta(r.data), nome(r), typeof r.valor === 'number' && reais(r.valor), r.k === 'gasto' && nomeDono(r.dono)].filter(Boolean).join(' · ');
     const duv = p.duvidas.map(([id, r, g]) => ({ id, r, g, c: (duvidasMarcadas[`${e.id}:${id}`] ||= h('input', { type: 'checkbox' })) }));
     const gastos = p.novos.map(([, r]) => r).filter((r) => r.k === 'gasto'), outros = p.novos.length - gastos.length;
@@ -674,8 +674,9 @@ function fechaDia(data) { grava({ id: idDoDia(data), k: 'dia', dono: T.visao ===
 /** Dias passados sem nenhum lançamento: diz quais são e deixa resolver ali mesmo. */
 function listaFalta(dias, mediaDia) {
   const quem = T.visao === 'nos' ? S.eu : T.visao, um = dias.length === 1, depois = (d) => dias.length <= 3 && lista(S.dados, 'gasto').some((g) => g.cartao && g.portador === quem && g.data > d);
+  const semExtrato = (d) => C.extratosQueFaltam(C.config(S.dados), quem, d);
   const linha = (d) => h('div', { class: 'faltadia' }, h('strong', {}, longa(d)), diaFechado(d) ? h('small', { class: 'leve' }, `Falta só ${nomeDono(quem === 'p1' ? 'p2' : 'p1')} dizer se gastou.`) : [
-    depois(d) && h('small', { class: 'leve' }, 'Já há compras lançadas depois desta data e nenhuma nela. Provavelmente não houve gasto.'),
+    semExtrato(d).length > 0 ? h('small', { class: 'leve' }, `Ainda sem extrato desta data: ${semExtrato(d).join(', ')}.`) : depois(d) && h('small', { class: 'leve' }, 'Já há compras lançadas depois desta data e nenhuma nela. Provavelmente não houve gasto.'),
     h('div', { class: 'linha' }, h('button', { onclick: () => { fechaDia(d); avisa(`${curta(d)}: dia sem gasto. Para desfazer, toque no dia, no calendário.`); } }, 'Não gastei nada'), h('button', { onclick: () => formGasto({ data: d }) }, 'Lançar gasto'))]);
   return h('div', { class: 'faltam' }, h('p', { class: 'peq' }, um ? `Em ${curta(dias[0])} não há nenhum gasto lançado. Enquanto isso, esse dia conta pela média, ${reais(mediaDia)}.` : `Há ${dias.length} dias já passados sem nenhum gasto lançado. Enquanto isso, cada um conta pela média, ${reais(mediaDia)}.`),
     dias.slice(0, 2).map(linha), dias.length > 2 && h('details', {}, h('summary', {}, dias.length === 3 ? 'Ver o outro dia' : `Ver os outros ${dias.length - 2} dias`), dias.slice(2).map(linha)));
@@ -990,7 +991,8 @@ function revisar(itens, titulo, texto, erros = []) {
     campo('De quem são', donoG), h('div', { class: 'dois' }, campo('Local, se for do casal', localG), campo('Quem pagou', quemG)), campo('Forma de pagamento (opcional)', forma), antigas > 0 && [campo(`${antigas} ${antigas === 1 ? 'compra é' : 'compras são'} de antes de ${curta(ini)}. Para contar no ciclo atual (parcelas, por exemplo), escolha a data`, passa), h('p', { class: 'peq leve' }, 'Sem escolher, elas ficam na data original e não pesam no limite de agora.')], linhas.map((l) => l.no)], () => {
     const novos = [];
     for (const l of linhas) { if (!l.m.checked) continue; const v = lerValor(l.valor.value); if (!v || !C.dataValida(l.data.value) || !l.desc.value.trim()) return `Confira a linha “${l.desc.value || 'sem descrição'}”.`; if (l.data.value > hoje) return `A data de “${l.desc.value}” está no futuro.`; if (passa.value > hoje) return 'A data escolhida para as compras antigas está no futuro.'; const dn = l.dono.value || donoG.value, lc = l.local.value || localG.value; if (dn === 'casal' && temLocais() && !lc && !(l.semLocal && l.dono.value)) return `Escolha o local de “${l.desc.value}”, que é despesa do casal.`; novos.push({ ...(dn === 'casal' ? { local: lc || null } : {}), quem: quemG.value || l.portador || null, portador: l.portador, por: S.eu, man: dn !== 'aberto' && (itens.length === 1 || (l.dono.value && `${l.dono.value}|${l.local.value}` !== l.veio)) ? true : undefined, cartao: itens.length > 1 || undefined, conta: l.i.conta, pontual: l.pt.checked || undefined, motP: l.pt.checked && l.mp ? l.mp : undefined, pm: l.pt.checked !== !!(l.i.pontual || l.mp) ? true : undefined, k: 'gasto', data: passa.value && l.data.value < ini ? passa.value : l.data.value, orig: passa.value && l.data.value < ini ? l.data.value : undefined, valor: v, desc: l.desc.value.trim(), dono: dn, cat: l.cat.value.trim() || 'Outros', forma: forma.value.trim() }); }
-    if (!novos.length) return 'Marque pelo menos uma linha.'; grava(...novos); avisa(`${novos.length} ${novos.length === 1 ? 'gasto lançado' : 'gastos lançados'}.`);
+    if (!novos.length) return 'Marque pelo menos uma linha.'; if (itens.length > 1) for (const p of new Set(linhas.map((l) => l.portador || S.eu))) { const cb = C.avancaCobertura(C.config(S.dados), p, forma.value, itens.map((i) => i.data).filter((d) => d <= hoje).sort().pop() || ''); if (cb) grava({ ...S.dados.itens.config, id: 'config', coberto: cb }); }
+    grava(...novos); avisa(`${novos.length} ${novos.length === 1 ? 'gasto lançado' : 'gastos lançados'}.`);
   }, { rotulo: 'Lançar marcados' });
 }
 

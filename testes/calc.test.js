@@ -327,3 +327,18 @@ test('ciclo no dia 20 ou no dia útil seguinte, com dezembro antes do recesso', 
   const t = (ref) => { const x = C.calcular(d, { visao: 'p1', dataRef: ref, hoje: '2026-12-30' }).totais; return [x.receita, x.fixas]; };
   assert.deepEqual(['2026-12-30', '2027-01-25', '2027-03-01'].map(t), [[100000, 3000], [100000, 3700], [100000, 3000]]);
 });
+
+test('dia coberto pelos extratos, sem gasto, conta como zero; o que falta algum extrato segue em aberto', () => {
+  const g = (data) => ({ k: 'gasto', dono: 'p1', portador: 'p1', cartao: true, valor: 1000, data, desc: 'x', cat: 'y' });
+  const it = { r: { k: 'receita', dono: 'p1', desc: 's', valor: 310000, dia: 21 }, a: g('2026-12-21'), b: g('2026-12-24') };
+  const ab = (coberto, extra = {}, v = 'p1') => C.calcular(base({ ...it, ...extra }, { coberto }), { visao: v, dataRef: '2026-12-26', hoje: '2026-12-26' }).calendario.filter((d) => d.atrasadoLancar).map((d) => d.data);
+  assert.deepEqual(ab(undefined), ['2026-12-22', '2026-12-23', '2026-12-25']);
+  assert.deepEqual(ab({ p1: { A: '2026-12-26', B: '2026-12-23' } }), ['2026-12-25']); assert.deepEqual(ab({ p1: { A: '2026-12-26' } }), []); assert.deepEqual(ab({ p1: { A: '2026-12-26' } }, {}, 'nos'), []);
+  assert.equal(ab({ p1: { A: '2026-12-26' } }, {}, 'p2').length, 21); // ciclo de p2 começa no dia 5; a cobertura de um não vale para o outro
+  const cal = (e) => C.calcular(base({ ...it, ...e }, { coberto: { p1: { A: '2026-12-25' } } }), { visao: 'p1', dataRef: '2026-12-26', hoje: '2026-12-26' }).calendario;
+  assert.deepEqual([cal({})[2].concretizado, cal({})[2].gasto, cal({ c: g('2026-12-23') })[2].gasto, cal({})[5].concretizado], [true, 0, 1000, false]);
+  const cfg = { coberto: { p1: { 'Cartão A': '2026-12-20', B: '2026-12-22' } } };
+  assert.deepEqual(C.extratosQueFaltam(cfg, 'p1', '2026-12-21'), ['Cartão A']); assert.equal(C.cobertoAte(cfg, 'p1'), '2026-12-20'); assert.equal(C.cobertoAte(cfg, 'p2'), null);
+  assert.deepEqual(C.avancaCobertura(cfg, 'p1', ' cartão a', '2026-12-25').p1, { 'Cartão A': '2026-12-25', B: '2026-12-22' }); assert.equal(C.avancaCobertura(cfg, 'p1', 'B', '2026-12-01'), null); assert.equal(C.avancaCobertura(cfg, 'p1', 'Z', '2026-12-30'), null);
+  const p = C.planejaEntrada(base({}, { coberto: { p1: { A: '2027-01-05' } } }), { config: { k: 'config', coberto: { p1: { A: '2026-12-30', B: '2026-12-30' } } } }, true); assert.deepEqual(p.regs[0].coberto, { p1: { A: '2027-01-05', B: '2026-12-30' } });
+});
