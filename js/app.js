@@ -94,7 +94,9 @@ const apaga = (id) => { const r = S.dados.itens[id]; S.dados.itens[id] = { k: r.
 const comId = (r) => ({ ...r, id: Object.entries(S.dados.itens).find(([, v]) => v === r)?.[0] });
 
 const escrita = () => S.dados.itens.escrita?.chave;
-const novaEscrita = () => ({ k: 'escrita', chave: K.b64(K.novaChave()), u: Date.now() });
+// f: formato que valia quando a chave do cofre foi feita. Menor que o atual: as cópias antigas da planilha ainda abrem com ela.
+const novaEscrita = () => ({ k: 'escrita', chave: K.b64(K.novaChave()), f: K.FORMATO, u: Date.now() });
+const chaveAntiga = (dados) => (dados.itens.escrita?.f || 0) < K.FORMATO;
 /** Cofre pronto para sair do aparelho: a parte reservada vai trancada. Sem a chave dela (cofre antigo), nada muda. */
 async function montar(s, acessos = s.acessos) {
   if (s.priv) s.dados = R.prepara(s.dados, s.eu, !s.semDetalhe);
@@ -239,7 +241,7 @@ function telaSenha(cofres, motivo) {
         // O que não abriu sai da pendência desta aba, que será limpa na próxima gravação.
         for (const p of presos) if (p[0] === PENDENTE) { const k = `${PREFIXO}preso.${Date.now()}`; if (!guarda(k, p[1])) throw new Error('espaço'); p[0] = k; guarda(PENDENTE, null); }
         let sessao = { ...r, acessos: cofre.acessos, lidas, presos, selos: sel, semDetalhe: base.presos };
-        if ((!r.priv || r.formato < K.FORMATO) && onde) { b.textContent = 'Trancando a parte só sua…'; sessao = (await criaReserva(sessao, eu, s.value)) || sessao; }
+        if (onde && (!r.priv || (cofre.acessos.length === 1 && chaveAntiga(r.dados)))) { b.textContent = 'Salvando com segurança…'; sessao = (await criaReserva(sessao, eu, s.value)) || sessao; }
         abreSessao(sessao); if (mudou) marcaMudanca();
         if (presos.length) avisa('Há lançamentos deste aparelho presos a uma senha anterior. Recupere-os em Ajustes.', 10000);
       } catch { erro.textContent = 'Não foi possível abrir. Recarregue a página e tente de novo.'; } finally { b.disabled = false; b.textContent = 'Entrar'; }
@@ -364,7 +366,7 @@ function folhaCaixa() {
     const mostra = (c, v) => (v === null || v === undefined || v === '' ? 'vazio' : c === 'valor' ? reais(v) : c === 'data' || c === 'venc' ? curta(v) : c === 'dono' ? nomeDono(v) : c === 'local' ? nomeLocal(v) : typeof v === 'object' ? '' : String(v));
     const CAMPOS = { valor: 'valor', data: 'data', venc: 'vencimento', dono: 'de quem é', local: 'local', desc: 'nome', cat: 'categoria', status: 'situação', dia: 'dia' };
     const muda = (a, d) => { const l = Object.keys(CAMPOS).filter((c) => (a[c] ?? null) !== (d[c] ?? null)).map((c) => `${CAMPOS[c]}: de ${mostra(c, a[c])} para ${mostra(c, d[c])}`); return l.join('; ') || 'outros detalhes'; };
-    const linha = (r) => !mostraDetalhe({ ...r }) ? `${NOMES[r.k]} (detalhe só na visão individual do dono)` : [NOMES[r.k], r.data && curta(r.data), nome(r), typeof r.valor === 'number' && reais(r.valor), r.k === 'gasto' && nomeDono(r.dono)].filter(Boolean).join(' · ');
+    const linha = (r) => !mostraDetalhe({ ...r }) ? `${NOMES[r.k]} (abra a visão individual para ver)` : [NOMES[r.k], r.data && curta(r.data), nome(r), typeof r.valor === 'number' && reais(r.valor), r.k === 'gasto' && nomeDono(r.dono)].filter(Boolean).join(' · ');
     const gastos = p.novos.map(([, r]) => r).filter((r) => r.k === 'gasto'), outros = p.novos.length - gastos.length;
     return h('section', { class: 'folha' }, h('h2', {}, `Chegou da conversa: ${e.titulo}`),
       h('p', {}, [gastos.length > 0 && `${n(gastos.length, 'gasto novo', 'gastos novos')}, ${reais(gastos.reduce((a, g) => a + g.valor, 0))}`, n(outros, 'outro registro novo', 'outros registros novos'), n(p.retirados.length, 'registro a retirar', 'registros a retirar')].filter(Boolean).join('; ') || (p.alterados.length ? '' : 'Nada novo: tudo isto já está no painel.')),
@@ -443,7 +445,6 @@ function telaPainel(R, cfg) {
       ? (t.saldo < 0 ? `O ciclo fechou ${reais(-t.saldo)} acima do que cabia.` : `O ciclo fechou com sobra de ${reais(t.saldo)}.`)
       : t.saldo < 0 ? `Se os gastos seguirem a média, faltam ${reais(-t.saldo)} até ${curta(R.ciclo.fim)}.` : `Se os gastos seguirem a média, sobram ${reais(t.saldo)} em ${curta(R.ciclo.fim)}.`),
     noCiclo && falta > 0 && h('p', { class: 'peq' }, h('br'), `${falta === 1 ? 'Falta 1 dia já passado' : `Faltam ${falta} dias já passados`} para lançar. Até lá, ${falta === 1 ? 'ele conta' : 'eles contam'} como previsão.`, T.visao === 'nos' && C.pessoasAtivas(S.dados).length > 1 && ' No conjunto, o dia só fica com a cor forte quando os dois lançam ou marcam “dia sem gasto”.'),
-    T.visao === 'nos' && lista(S.dados, 'fixa').some((f) => C.ehParcela(f) && f.dono === S.eu && (f.status || 'ativa') === 'ativa') && h('p', { class: 'peq leve' }, h('br'), 'As suas parcelas de dívida só entram no conjunto depois de pagas. O previsto aparece na sua visão.'),
     T.filtro !== 'tudo' && h('p', { class: 'peq leve' }, h('br'), t.media ? 'Com este filtro, o limite é a parte que cabe a essas despesas, na proporção da média.' : 'Ainda não há médias para repartir o limite; este é o limite de todas as despesas.'));
   const cal = h('section', { class: 'folha' }, h('h2', {}, 'Dia a dia do ciclo'), h('div', { class: 'cal' }, ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 'sáb'].map((d) => h('div', { class: 'sem' }, d)),
     Array.from({ length: C.diaSemana(R.ciclo.ini) }, () => h('span')), R.calendario.map((d) => {
@@ -627,11 +628,11 @@ function telaGastos(R) {
     : h('p', { class: 'leve' }, 'Nenhum gasto neste ciclo. Toque em Lançar para registrar o primeiro.'));
 }
 
-const avisoPreso = () => [h('p', {}, 'Os seus descontos e dívidas foram trancados com uma senha anterior, e a atual não os abre. Para lançá-los de novo, descarte o detalhe antigo.'), h('button', { onclick: descartaDetalhe }, 'Descartar o detalhe antigo')];
+const avisoPreso = () => [h('p', {}, 'Há registros feitos com a sua senha anterior que a atual não abre. Para lançá-los de novo, descarte os antigos.'), h('button', { onclick: descartaDetalhe }, 'Descartar os antigos')];
 function descartaDetalhe() {
-  formulario('Descartar o detalhe antigo?', [h('p', {}, 'Os descontos, dívidas, atrasados e parcelas trancados com a senha anterior serão apagados. A soma dos descontos também sai das contas até você cadastrar de novo. Não dá para desfazer.')], () => {
+  formulario('Descartar os registros antigos?', [h('p', {}, 'Os descontos, dívidas, atrasados e parcelas feitos com a senha anterior serão apagados. A soma dos descontos também sai das contas até você cadastrar de novo. Não dá para desfazer.')], () => {
     for (const [id, r] of Object.entries(S.dados.itens)) if (r.k === 'selado' && !r.x && r.de === S.eu) S.dados.itens[id] = { k: 'selado', x: true, u: Math.max(Date.now(), r.u + 1) };
-    S.semDetalhe = 0; reserva(); marcaMudanca(); desenha(); avisa('Detalhe antigo descartado.');
+    S.semDetalhe = 0; reserva(); marcaMudanca(); desenha(); avisa('Registros antigos descartados.');
   }, { rotulo: 'Descartar' });
 }
 const ESTADOS = [['ativa', 'Ativa'], ['suspensa', 'Suspensa por enquanto'], ['quitada', 'Quitada'], ['encerrada', 'Encerrada']];
@@ -639,9 +640,9 @@ function telaContas(R) {
   const bloco = (titulo, k, ocs, total) => {
     const parados = lista(S.dados, k).filter((i) => i.status && i.status !== 'ativa' && (k === 'desconto' || mostraDetalhe(i)) && (T.visao === 'nos' || i.dono === T.visao || i.dono === 'casal'));
     const grupos = new Map(); for (const o of ocs) { const g = o.item.cat || o.item.bloco || titulo; if (!grupos.has(g)) grupos.set(g, []); grupos.get(g).push(o); }
-    if (k === 'desconto' && [...ocs.map((o) => o.item), ...parados].some((i) => i.k === 'somadesc' || !mostraDetalhe(i))) return h('section', { class: 'folha' }, h('h2', {}, `Descontos legais: ${reais(total)}`), h('p', { class: 'peq leve' }, 'Aqui aparece só a soma.'), S.semDetalhe > 0 && T.visao === S.eu && avisoPreso());
+    if (k === 'desconto' && [...ocs.map((o) => o.item), ...parados].some((i) => i.k === 'somadesc' || !mostraDetalhe(i))) return h('section', { class: 'folha' }, h('h2', {}, `Descontos legais: ${reais(total)}`), S.semDetalhe > 0 && T.visao === S.eu && avisoPreso());
     return h('section', { class: 'folha' }, h('div', { class: 'linha' }, h('h2', {}, `${titulo}: ${reais(total)}`)), [...grupos].map(([g, l]) => [h('div', { class: 'grupo' }, h('span', {}, g), h('span', { class: 'num' }, reais(l.reduce((a, o) => a + o.parte, 0)))),
-      l.map((o) => h('div', { class: 'par' }, h('button', { class: 'item', onclick: () => (o.item.k === 'amort' ? avisa('O cadastro desta dívida só aparece na visão individual da própria pessoa.', 6000) : formConta(o.item.k, comId(o.item))) }, h('span', {}, o.item.desc, h('small', {}, `${curta(o.data)} · ${selo(o.item, o.reg)}`)), h('span', { class: 'num' }, reais(o.parte))),
+      l.map((o) => h('div', { class: 'par' }, h('button', { class: 'item', onclick: () => (o.item.k === 'amort' ? avisa('Este é um pagamento de dívida individual.', 6000) : formConta(o.item.k, comId(o.item))) }, h('span', {}, o.item.desc, h('small', {}, `${curta(o.data)} · ${selo(o.item, o.reg)}`)), h('span', { class: 'num' }, reais(o.parte))),
         o.item.k !== 'amort' && h('button', { class: o.real !== null ? 'pago' : '', onclick: () => formReal(o.item.k, comId(o.item), o) }, o.real !== null ? (k === 'fixa' ? '✓ Paga' : '✓ Real') : (k === 'fixa' ? 'Pagar' : 'Confirmar'))))]),
     !ocs.length && h('p', { class: 'leve' }, 'Nada cadastrado nesta visão.'),
     parados.length > 0 && h('details', {}, h('summary', {}, `Suspensas, quitadas ou encerradas (${parados.length})`), parados.map((i) => h('button', { class: 'item', onclick: () => formConta(k, comId(i)) }, h('span', {}, i.desc, h('small', {}, ESTADOS.find(([v]) => v === i.status)?.[1])), h('span', { class: 'num leve' }, reais(i.valor))))),
@@ -656,16 +657,16 @@ function telaContas(R) {
 
 function telaDividas() {
   const vejo = (r) => (r.dono === 'casal' && !r.so ? T.visao === 'nos' : mostraDetalhe(r)), outro = S.eu === 'p1' ? 'p2' : 'p1';
-  if (T.visao === outro) return h('section', { class: 'folha' }, h('h2', {}, `Dívidas de ${nomeDono(outro)}`), h('p', {}, `As dívidas individuais de cada um só aparecem para a própria pessoa. Uma amortização, quando paga, aparece em Contas.`));
+  if (T.visao === outro) return h('section', { class: 'folha' }, h('h2', {}, 'Dívidas'), h('p', {}, 'Esta visão não mostra dívidas individuais.'));
   const at = lista(S.dados, 'atrasado').filter(vejo).sort((a, b) => (a.venc || '9') < (b.venc || '9') ? -1 : 1), dv = lista(S.dados, 'divida').filter(vejo).sort((a, b) => b.valor - a.valor);
   const abertos = at.filter((a) => !a.pago), grupos = new Map(); for (const a of at) { const g = a.grupo || 'Outros'; if (!grupos.has(g)) grupos.set(g, []); grupos.get(g).push(a); }
   const viva = dv.filter((d) => !['quitada', 'encerrada'].includes(d.status));
-  return h('div', { class: 'grade' }, h('section', { class: 'folha' }, h('h2', {}, `Pagamentos atrasados: ${reais(abertos.reduce((s, a) => s + a.valor, 0))}`),
+  return h('div', { class: 'grade' }, h('section', { class: 'folha' }, h('h2', {}, `${T.visao === 'nos' ? 'Atrasados do casal' : 'Pagamentos atrasados'}: ${reais(abertos.reduce((s, a) => s + a.valor, 0))}`),
     [...grupos].map(([g, l]) => [h('div', { class: 'grupo' }, h('span', {}, g), h('span', { class: 'num' }, reais(l.filter((a) => !a.pago).reduce((s, a) => s + a.valor, 0)))), l.map((a) => h('button', { class: 'item', onclick: () => formAtrasado(comId(a)) }, h('span', {}, a.desc, h('small', {}, [a.pago ? '✓ pago' : a.venc ? `venceu em ${curta(a.venc)} ${a.venc.slice(0, 4)}` : 'sem data', a.obs].filter(Boolean).join(' · '))), h('span', { class: 'num' }, reais(a.valor))))]),
-    !at.length && h('p', { class: 'leve' }, 'Nenhum pagamento atrasado lançado.'), h('p', {}, h('br'), h('button', { onclick: () => formAtrasado({}) }, 'Novo atrasado')), h('p', { class: 'peq leve' }, 'Os atrasados não entram no limite diário.')),
-  h('section', { class: 'folha' }, h('h2', {}, `Saldo das dívidas: ${reais(viva.reduce((s, d) => s + d.valor, 0))}`), dv.map((d) => h('button', { class: 'item', onclick: () => formDivida(comId(d)) }, h('span', {}, d.desc, h('small', {}, [ESTADOS.find(([v]) => v === d.status)?.[1], d.obs].filter(Boolean).join(' · '))), h('span', { class: 'num' }, reais(d.valor)))),
-    h('p', { class: 'peq leve' }, T.visao === 'nos' ? 'Aqui entram só as dívidas do casal. As individuais ficam na visão de cada um e só aparecem para a própria pessoa.' : `Só você vê esta tela. ${nomeDono(outro)} não vê estas dívidas, nem o total.`), S.semDetalhe > 0 && T.visao === S.eu && avisoPreso(),
-    !dv.length && h('p', { class: 'leve' }, 'Nenhuma dívida cadastrada.'), h('p', {}, h('br'), h('button', { onclick: () => formDivida({}) }, 'Nova dívida'))));
+    !at.length && h('p', { class: 'leve' }, T.visao === 'nos' ? 'Nenhum atrasado do casal lançado.' : 'Nenhum pagamento atrasado lançado.'), h('p', {}, h('br'), h('button', { onclick: () => formAtrasado({}) }, 'Novo atrasado')), h('p', { class: 'peq leve' }, 'Os atrasados não entram no limite diário.')),
+  h('section', { class: 'folha' }, h('h2', {}, `${T.visao === 'nos' ? 'Dívidas do casal' : 'Saldo das dívidas'}: ${reais(viva.reduce((s, d) => s + d.valor, 0))}`), dv.map((d) => h('button', { class: 'item', onclick: () => formDivida(comId(d)) }, h('span', {}, d.desc, h('small', {}, [ESTADOS.find(([v]) => v === d.status)?.[1], d.obs].filter(Boolean).join(' · '))), h('span', { class: 'num' }, reais(d.valor)))),
+    S.semDetalhe > 0 && T.visao === S.eu && avisoPreso(),
+    !dv.length && h('p', { class: 'leve' }, T.visao === 'nos' ? 'Nenhuma dívida do casal cadastrada.' : 'Nenhuma dívida cadastrada.'), h('p', {}, h('br'), h('button', { onclick: () => formDivida({}) }, 'Nova dívida'))));
 }
 
 /* ---------- formulários ---------- */
@@ -689,11 +690,14 @@ function formGasto(g) {
 function formConta(k, c) {
   const nomeK = { fixa: 'conta fixa', receita: 'receita', desconto: 'desconto em folha' }[k];
   const desc = txt(c.desc), valor = din(c.valor), dia = h('input', { type: 'number', inputmode: 'numeric', min: 1, max: 31, value: c.dia || '' }), data = dt(c.data), dono = escolhe(c.dono || donoPadrao(), k === 'fixa' ? opDonos() : c.so ? [[c.dono, nomeDono(c.dono)]] : opDonos().slice(1).map(([v]) => [v, nomeDono(v)])), st = escolhe(c.status || 'ativa', ESTADOS), grupo = txt(k === 'desconto' ? c.bloco : c.cat), transf = h('input', { type: 'checkbox', checked: !!c.transf }), parcela = h('input', { type: 'checkbox', checked: C.ehParcela({ ...c, k }) }), cc = k === 'fixa' ? camposCasal(c, dono) : null;
-  formulario(`${c.id ? 'Editar' : 'Incluir'} ${nomeK}`, [campo('Descrição', desc), h('div', { class: 'dois' }, campo('Valor mensal (R$)', valor), campo('Dia do mês', dia)), campo('De quem é', dono), cc && cc.no, campo('Grupo', grupo), campo('Situação', st), campo('Data única (só se não se repete todo mês)', data), k === 'fixa' && h('label', { class: 'marca' }, transf, 'É dinheiro que uma pessoa do casal passa para a outra. No conjunto, não conta como despesa.'), k === 'fixa' && h('label', { class: 'marca' }, parcela, 'É parcela de dívida individual minha. O cadastro fica só para mim; os outros veem apenas os pagamentos feitos.')], () => {
+  // Enquanto a pessoa não mexe na caixa, ela acompanha o grupo e a descrição: uma parcela nunca é gravada como conta comum sem aviso.
+  let tocou = typeof c.parcela === 'boolean'; parcela.addEventListener('change', () => { tocou = true; });
+  if (k === 'fixa') for (const e of [desc, grupo, dono, transf]) for (const t of ['input', 'change']) e.addEventListener(t, () => { if (!tocou) parcela.checked = C.ehParcela({ k, dono: dono.value, transf: transf.checked, cat: grupo.value, desc: desc.value }); });
+  formulario(`${c.id ? 'Editar' : 'Incluir'} ${nomeK}`, [campo('Descrição', desc), h('div', { class: 'dois' }, campo('Valor mensal (R$)', valor), campo('Dia do mês', dia)), campo('De quem é', dono), cc && cc.no, campo('Grupo', grupo), campo('Situação', st), campo('Data única (só se não se repete todo mês)', data), k === 'fixa' && h('label', { class: 'marca' }, transf, 'É dinheiro que uma pessoa do casal passa para a outra. No conjunto, não conta como despesa.'), k === 'fixa' && h('label', { class: 'marca' }, parcela, 'É parcela de dívida individual.')], () => {
     const v = lerValor(valor.value), d = dia.value === '' ? null : +dia.value; if (!desc.value.trim()) return 'Escreva a descrição.'; if (v === null) return 'Confira o valor.'; if (d !== null && !(Number.isInteger(d) && d >= 1 && d <= 31)) return 'O dia vai de 1 a 31.';
-    if (k === 'fixa' && parcela.checked && (dono.value !== S.eu || transf.checked)) return dono.value === S.eu ? 'Uma parcela de dívida não pode ser também repasse entre vocês.' : 'Parcela de dívida individual só a própria pessoa cadastra. Escolha você como dono ou desmarque essa opção.';
+    if (k === 'fixa' && parcela.checked && (dono.value !== S.eu || transf.checked)) return dono.value === S.eu ? 'Uma parcela de dívida não pode ser também repasse entre vocês.' : 'Parcela de dívida individual só a própria pessoa cadastra. O cadastro precisa ser feito com a senha dela.';
     if (k === 'fixa' && c.so && !parcela.checked) { delete c.so; for (const [id, p] of Object.entries(S.dados.itens)) if (p.k === 'pago' && p.conta === c.id && p.so) { const { so, ...x } = p; S.dados.itens[id] = { ...x, u: Math.max(Date.now(), p.u + 1) }; } }
-    grava({ ...c, por: c.por || S.eu, ...(cc ? cc.ler() : {}), ...(k === 'fixa' ? { parcela: parcela.checked } : {}), k, desc: desc.value.trim(), valor: v, dia: d, data: data.value || null, dono: dono.value, status: st.value, ...(k === 'fixa' ? { transf: transf.checked && dono.value !== 'casal' } : {}), [k === 'desconto' ? 'bloco' : 'cat']: grupo.value.trim() });
+    grava({ ...c, por: c.por || S.eu, ...(cc ? cc.ler() : {}), ...(k === 'fixa' ? { parcela: tocou ? parcela.checked : undefined } : {}), k, desc: desc.value.trim(), valor: v, dia: d, data: data.value || null, dono: dono.value, status: st.value, ...(k === 'fixa' ? { transf: transf.checked && dono.value !== 'casal' } : {}), [k === 'desconto' ? 'bloco' : 'cat']: grupo.value.trim() });
   }, { apagar: c.id && (() => apaga(c.id)) });
 }
 function formReal(k, c, o) {
@@ -708,7 +712,7 @@ function formMedia(m) {
   formulario(m.id ? 'Editar média' : 'Nova média', [cat.no, campo('Média por mês (R$)', valor), campo('De quem é', dono), cc.no], () => { const v = lerValor(valor.value); if (v === null || !cat.i.value.trim()) return 'Preencha a categoria e o valor.'; grava({ ...m, por: m.por || S.eu, ...cc.ler(), k: 'media', cat: cat.i.value.trim(), valor: v, dono: dono.value, meses: m.meses || 1 }); }, { apagar: m.id && (() => apaga(m.id)) });
 }
 /** Dívida e atrasado são de quem cadastra, trancados com a senha dele, ou do casal, visíveis aos dois. */
-const donoDivida = (d) => escolhe(d.id ? (d.dono === 'casal' ? 'casal' : S.eu) : T.visao === 'nos' ? 'casal' : S.eu, [[S.eu, `Individual: ${nomeDono(S.eu)}. Só você vê`], ['casal', 'Do casal. Os dois veem']]);
+const donoDivida = (d) => escolhe(d.id ? (d.dono === 'casal' ? 'casal' : S.eu) : T.visao === 'nos' ? 'casal' : S.eu, [[S.eu, `Individual: ${nomeDono(S.eu)}`], ['casal', 'Do casal']]);
 const comDono = (d, dono) => { const { so, ...x } = d; return { ...x, dono }; };
 function formAtrasado(a) {
   const desc = txt(a.desc), grupo = txt(a.grupo), valor = din(a.valor), venc = dt(a.venc), obs = txt(a.obs), pago = h('input', { type: 'checkbox', checked: !!a.pago }), dono = donoDivida(a);
@@ -783,7 +787,7 @@ function telaAjustes() {
     h('section', { class: 'folha' }, h('h2', {}, 'Pessoas e ciclos'), h('form', { novalidate: true, onsubmit: (ev) => { ev.preventDefault(); const dias = [i1, i2, ic].map((x) => +x.value); if (!dias.every((d) => Number.isInteger(d) && d >= 1 && d <= 28)) { e1.textContent = 'O ciclo pode começar do dia 1 ao 28.'; return; } const p = +dv.value, t = +tol.value; if (dv.value === '' || p < 0 || p > 100 || tol.value === '' || t < 0 || t > 50) { e1.textContent = 'Confira os percentuais.'; return; }
       grava({ ...S.dados.itens.config, id: 'config', k: 'config', nomes: { p1: n1.value.trim() || 'Pessoa 1', p2: n2.value.trim() || 'Pessoa 2' }, inicios: { p1: dias[0], p2: dias[1], nos: dias[2] }, divisaoP1: p, tolerancia: t, rendaBase: rb.value, rendaRepasse: rr.checked }); avisa('Ajustes salvos.'); } },
     h('div', { class: 'dois' }, campo('Primeira pessoa', n1), campo('Segunda pessoa', n2), campo('Dia em que o ciclo dela começa', i1), campo('Dia em que o ciclo dela começa', i2)), campo('Dia em que começa o ciclo conjunto', ic), campo(`Despesas do casal sem local definido: parte de ${cfg.nomes.p1} (%)`, dv), campo('Margem para contar como empate (%)', tol), campo('Receita usada para dividir as despesas do casal', rb), h('label', { class: 'marca' }, rr, 'Nessa divisão, contar o repasse mensal como receita de quem recebe'), e1, h('button', { class: 'forte' }, 'Salvar'))),
-    h('section', { class: 'folha' }, h('h2', {}, 'Senhas'), h('p', {}, acessos.length > 1 ? 'Cada um já tem a própria senha.' : `Só ${nomeDono(S.eu)} tem senha por enquanto.`), h('div', { class: 'linha' }, h('button', { onclick: () => formSenhaOutro(outro) }, acessos.includes(outro) ? `Refazer a senha de ${nomeDono(outro)}` : `Criar a senha de ${nomeDono(outro)}`), h('button', { onclick: formMinhaSenha }, 'Trocar a minha senha'), h('button', { onclick: () => tranca('Trancado.') }, 'Trancar agora')), S.presos.length > 0 && h('p', {}, h('br'), h('button', { class: 'forte', onclick: formPresos }, 'Recuperar lançamentos presos à senha anterior')), h('p', { class: 'peq leve' }, h('br'), 'Não existe “esqueci a senha”. Se um esquecer, o outro entra e cria uma nova para ele; só os descontos em folha e as dívidas individuais de quem esqueceu se perdem. Para se prevenir, guarde em lugar só seu uma cópia aberta, em Arquivos.'))),
+    h('section', { class: 'folha' }, h('h2', {}, 'Senhas'), h('p', {}, acessos.length > 1 ? 'Cada um já tem a própria senha.' : `Só ${nomeDono(S.eu)} tem senha por enquanto.`), h('div', { class: 'linha' }, h('button', { onclick: () => formSenhaOutro(outro) }, acessos.includes(outro) ? `Refazer a senha de ${nomeDono(outro)}` : `Criar a senha de ${nomeDono(outro)}`), h('button', { onclick: formMinhaSenha }, 'Trocar a minha senha'), h('button', { onclick: () => tranca('Trancado.') }, 'Trancar agora')), S.presos.length > 0 && h('p', {}, h('br'), h('button', { class: 'forte', onclick: formPresos }, 'Recuperar lançamentos presos à senha anterior')), h('p', { class: 'peq leve' }, h('br'), 'Os descontos em folha e as dívidas individuais de cada pessoa abrem só com a senha dela. Nas outras visões entram a soma dos descontos e as parcelas de dívida já pagas.'), h('p', { class: 'peq leve' }, 'Não existe “esqueci a senha”. Se um esquecer, o outro entra e cria uma nova para ele; só os descontos em folha e as dívidas individuais de quem esqueceu precisam ser cadastrados de novo.'))),
   h('div', {}, h('section', { class: 'folha' }, h('h2', {}, 'Locais das despesas do casal'), h('p', {}, temLocais() ? `${cfg.locais.l1.nome}: cabe a ${cfg.nomes.p1}. ${cfg.locais.l2.nome}: cabe a ${cfg.nomes.p2}. ${cfg.locais.l3.nome}: cabe a quem lançou.` : 'Ainda não definidos.'), h('button', { onclick: formLocais }, 'Definir locais')), onde && h('section', { class: 'folha' }, h('h2', {}, 'Usar no iPhone'), h('p', {}, 'Abra o link pessoal no Safari, toque em Compartilhar e em Adicionar à Tela de Início. O link serve para os dois; cada um entra com a própria senha.'), h('button', { onclick: () => copia(linkPessoal(onde), 'Link copiado.') }, 'Copiar o link pessoal')),
     onde && folhaCodigo(),
     h('section', { class: 'folha' }, h('h2', {}, 'Arquivos'), h('div', { class: 'linha' }, h('button', { onclick: () => importar() }, 'Importar dados'), h('button', { onclick: async () => baixar(`cofre-${C.hojeLocal()}.json`, await montar(S)) }, 'Baixar cópia com senha'), h('button', { onclick: exportarAberto }, 'Baixar cópia aberta')))));
@@ -795,9 +799,10 @@ function formPresos() {
     for (const [k, t] of S.presos) { let v = null; try { v = await K.abrirComSenha(K.lerCofre(t), i.value); } catch { /* cópia ilegível: fica onde está */ } if (v) abertos.push([k, t, v.priv ? (await R.desselar(v.dados, S.eu, v.priv, new Map())).dados : v.dados]); }
     if (!abertos.length) return 'Essa senha não abriu os lançamentos guardados.';
     for (const [k, t, d] of abertos) {
-      for (const [id, reg] of Object.entries(d.itens)) if (!['acesso', 'escrita', 'config', 'caixa', 'selado', 'somadesc', 'amort'].includes(reg.k)) S.dados = K.juntar(S.dados, { itens: { [id]: reg } });
+      for (const [id, reg] of Object.entries(d.itens)) if (!['acesso', 'escrita', 'config', 'caixa', 'selado', 'somadesc', 'amort'].includes(reg.k)) { const at = S.dados.itens[id]; S.dados = K.juntar(S.dados, { itens: { [id]: at?.k === 'selado' && at.de === S.eu && reg.u >= at.u ? { ...reg, u: reg.u + 1 } : reg } }); }
       S.lidas.push([k, t]); S.presos = S.presos.filter(([x]) => x !== k);
     }
+    if (S.semDetalhe) S.semDetalhe = Object.values(S.dados.itens).filter((r) => r.k === 'selado' && !r.x && r.de === S.eu).length;
     reserva(); marcaMudanca(); desenha(); avisa('Lançamentos recuperados.');
   }, { rotulo: 'Recuperar' });
 }
@@ -805,18 +810,18 @@ function formSenhaOutro(p) {
   const cs = camposSenha();
   const refaz = S.acessos.some((a) => S.dados.itens[`acesso_${a.id}`]?.pessoa === p);
   formulario(`Senha de ${nomeDono(p)}`, [h('p', {}, `Passe o aparelho para ${nomeDono(p)} digitar a senha.`), refaz && h('p', { class: 'erro' }, `Atenção: os descontos e as dívidas individuais de ${nomeDono(p)} só abrem com a senha atual. Criando outra por aqui, eles se perdem; ficam só a soma dos descontos e as amortizações pagas. O resto continua igual.`), cs.nos], async () => {
-    const r = cs.ler(); if (r.erro) return r.erro; if (!S.priv) return 'Antes, tranque o painel e entre de novo com internet, para criar a sua parte reservada.'; const novo = await K.novoAcesso(S.bruta, r.senha, K.VOLTAS, K.novaChave()), velhos = Object.entries(S.dados.itens).filter(([id, i]) => id.startsWith('acesso_') && !i.x && i.pessoa === p).map(([id]) => id.slice(7));
+    const r = cs.ler(); if (r.erro) return r.erro; if (!S.priv || (onde && S.acessos.length === 1 && chaveAntiga(S.dados))) return 'Falta concluir uma atualização de segurança. Toque em Trancar agora, entre de novo com internet e repita.'; const novo = await K.novoAcesso(S.bruta, r.senha, K.VOLTAS, K.novaChave()), velhos = Object.entries(S.dados.itens).filter(([id, i]) => id.startsWith('acesso_') && !i.x && i.pessoa === p).map(([id]) => id.slice(7));
     S.dados.itens[`acesso_${novo.id}`] = { k: 'acesso', pessoa: p, u: Date.now() }; S.mudou++; await sincroniza((l) => [...l.filter((a) => !velhos.includes(a.id)), novo]); avisa('Senha criada.'); desenha();
   }, { rotulo: 'Criar senha' });
 }
 function formMinhaSenha() {
   const at = h('input', { type: 'password', autocomplete: 'current-password' }), cs = camposSenha(), refaz = h('input', { type: 'checkbox' });
-  formulario('Trocar a minha senha', [campo('Senha atual', at), cs.nos, h('label', { class: 'marca' }, refaz, h('span', {}, 'Alguém pode ter descoberto a senha antiga: refazer também a chave do cofre. ', h('small', { class: 'leve' }, `${nomeDono(S.eu === 'p1' ? 'p2' : 'p1')} terá de criar a senha de novo. As versões antigas guardadas na planilha continuam abrindo com a senha antiga.`)))], async () => {
+  formulario('Trocar a minha senha', [campo('Senha atual', at), cs.nos, h('label', { class: 'marca' }, refaz, h('span', {}, 'Alguém pode ter descoberto a senha antiga: refazer também a chave do cofre. ', h('small', { class: 'leve' }, `${nomeDono(S.eu === 'p1' ? 'p2' : 'p1')} terá de criar a senha de novo e de cadastrar outra vez os próprios descontos e dívidas individuais. As versões antigas guardadas na planilha continuam abrindo com a senha antiga.`)))], async () => {
     const r = cs.ler(); if (r.erro) return r.erro; const meu = S.acessos.filter((a) => a.id === S.acesso); if (!(await K.abrirComSenha({ acessos: meu, dados: await K.fecharDados(S.bruta, { itens: {} }) }, at.value))) return 'A senha atual não confere.';
     if (!refaz.checked) { const novo = await K.novoAcesso(S.bruta, r.senha, K.VOLTAS, S.priv), velho = S.acesso; S.dados.itens[`acesso_${novo.id}`] = { k: 'acesso', pessoa: S.eu, u: Date.now() }; S.mudou++; await sincroniza((l) => [...l.filter((a) => a.id !== velho), novo]); S.acesso = novo.id; avisa('Senha trocada.'); return; }
     await sincroniza(); // traz o que o outro lançou antes de mudar a chave
     const s0 = S, velha = escrita(), nova = novaEscrita(), bruta = K.novaChave(), priv = K.novaChave(), novo = await K.novoAcesso(bruta, r.senha, K.VOLTAS, priv), selos = new Map();
-    if (s0.semDetalhe) return 'Há detalhes de descontos que a sua senha não abre. Refazer o cofre os apagaria; troque só a senha.';
+    if (s0.semDetalhe) return 'Há registros que a sua senha atual não abre. Refazer o cofre os apagaria; troque só a senha.';
     let dados;
     for (let i = 0; ; i++) {
       const rem = onde ? await lerNuvem(onde) : null;

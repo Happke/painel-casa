@@ -71,7 +71,7 @@ export function parteDe(valor, item, visao, cfg, reg) {
 }
 
 /** Parcela de dívida individual: o cadastro só interessa ao dono; para o outro aparece apenas o que foi pago. */
-export const ehParcela = (r) => r.k === 'fixa' && !r.transf && (r.dono === 'p1' || r.dono === 'p2') && (r.parcela ?? (/d[ií]vida/i.test(r.cat || '') && !/previd/i.test(r.desc || '')));
+export const ehParcela = (r) => r.k === 'fixa' && !r.transf && (r.dono === 'p1' || r.dono === 'p2') && (r.parcela ?? (/d[ií]vida|empr[eé]stimo|financiamento|renegocia/i.test(`${r.cat || ''} ${r.desc || ''}`) && !/previd[eê]ncia/i.test(r.desc || '')));
 
 /** Datas em que uma conta mensal (ou única) cai no intervalo. No máximo uma por mês do calendário. */
 export function ocorrencias(item, ini, fim, diaPadrao, pagos = {}) {
@@ -122,7 +122,7 @@ function parcelas(dados, visao) {
 
 /** Quais pessoas já usam o painel (têm algum gasto, conta ou receita própria). */
 export function pessoasAtivas(dados) {
-  const usa = (p) => Object.values(dados.itens).some((i) => !i.x && i.dono === p && !i.cartao && ['receita', 'desconto', 'somadesc', 'fixa', 'amort', 'media', 'gasto', 'dia'].includes(i.k)) // compra importada de fatura (cartao) não prova uso;
+  const usa = (p) => Object.values(dados.itens).some((i) => !i.x && i.dono === p && !i.cartao && !ehParcela(i) && ['receita', 'desconto', 'somadesc', 'fixa', 'media', 'gasto', 'dia'].includes(i.k)) // compra importada de fatura (cartao) não prova uso;
   const a = ['p1', 'p2'].filter(usa);
   return a.length ? a : ['p1'];
 }
@@ -370,8 +370,8 @@ export function planejaEntrada(dados, novo, estrito) {
   const limpa = ({ u, ...r }) => JSON.stringify(Object.entries(r).filter(([, v]) => v !== undefined).sort(([a], [b]) => (a < b ? -1 : 1)));
   for (const [id, r] of Object.entries(novo)) {
     const a = dados.itens[id];
-    if (r.x) { if (a && !a.x) { if (r.k === 'gasto' && a.cartao && a.dono !== 'aberto') p.mantidos.push([id, a]); else { p.regs.push({ id, k: a.k, x: true }); p.retirados.push([id, a]); } } else if (!a && !estrito) p.regs.push({ id, k: r.k, x: true }); continue; }
     if (a?.k === 'selado' && !a.x) { p.mantidos.push([id, r]); continue; } // detalhe trancado que esta senha não abre
+    if (r.x) { if (a && !a.x) { if (r.k === 'gasto' && a.cartao && a.dono !== 'aberto') p.mantidos.push([id, a]); else { p.regs.push({ id, k: a.k, x: true }); p.retirados.push([id, a]); } } else if (!a && !estrito) p.regs.push({ id, k: r.k, x: true }); continue; }
     if (a && ((estrito && a.x) || (r.k === 'gasto' && r.cartao && (a.x || a.dono !== 'aberto')))) { p.mantidos.push([id, a.x ? r : a]); continue; }
     const base = a?.x ? {} : a || {};
     if (base.k && base.k !== r.k) throw new Error('formato');

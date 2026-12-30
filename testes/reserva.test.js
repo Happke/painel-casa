@@ -61,3 +61,10 @@ test('formato do cofre: abre os três e informa qual era', async () => {
   const bruta = K.novaChave(), a = await K.novoAcesso(bruta, 'senha-da-ana-longa', V, K.novaChave()), d = { versao: 1, itens: {} };
   for (const f of [1, 2, 3]) { const r = await K.abrirComSenha({ acessos: [a], dados: await K.fecharDados(bruta, d, 16384, `painel:dados:${f}`) }, 'senha-da-ana-longa'); assert.equal(r.formato, f); }
 });
+test('empate entre aberto e trancado: vence o trancado; importação não apaga o trancado; previsão não muda quem está ativo', () => {
+  const s = { k: 'selado', de: 'p2', iv: 'a', ct: 'b', u: 5 }, c = { k: 'desconto', por: 'p1', dono: 'p2', valor: 1, u: 5 };
+  for (const [a, b] of [[s, c], [c, s]]) assert.equal(K.juntar({ itens: { d: a } }, { itens: { d: b } }).itens.d.k, 'selado');
+  const p = C.planejaEntrada({ itens: { d: s } }, { d: { k: 'divida', x: true } }, false); assert.equal(p.regs.length, 0);
+  const b = base(); b.itens.pp = { k: 'fixa', dono: 'p2', desc: 'Z', cat: 'Dívidas', valor: 5, dia: 1, u: 1 }; assert.deepEqual(C.pessoasAtivas(b), ['p1']);
+  assert.ok(C.ehParcela({ k: 'fixa', dono: 'p1', cat: 'Bancos', desc: 'Empréstimo novo' })); assert.ok(!C.ehParcela({ k: 'fixa', dono: 'p1', cat: 'Dívidas', parcela: false }));
+});

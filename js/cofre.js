@@ -93,7 +93,9 @@ export function juntar(a, b) {
   const itens = { ...a.itens };
   for (const [id, r] of Object.entries(b.itens)) {
     const atual = itens[id];
-    if (!atual || r.u > atual.u || (r.u === atual.u && texto(r) > texto(atual))) itens[id] = r;
+    // Empate: o registro trancado vence o mesmo registro ainda aberto, para nenhum aparelho o devolver aberto ao cofre.
+    const fr = r.k === 'selado', fa = atual?.k === 'selado';
+    if (!atual || r.u > atual.u || (r.u === atual.u && (fr !== fa ? fr : texto(r) > texto(atual)))) itens[id] = r;
   }
   return { versao: 1, itens };
 }
