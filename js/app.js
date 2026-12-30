@@ -1,7 +1,7 @@
-import * as C from './calc.js?v=5';
-import * as K from './cofre.js?v=5';
+import * as C from './calc.js?v=6';
+import * as K from './cofre.js?v=6';
 import { origem, lerNuvem, gravarNuvem, codigoDe, linkPessoal } from './nuvem.js';
-import { interpretar, sugerirCategoria, textoDoArquivo } from './leitura.js?v=5';
+import { interpretar, sugerirCategoria, textoDoArquivo } from './leitura.js?v=6';
 
 const { reais, lerValor, lista } = C;
 const TRANCA_MIN = 15;
@@ -303,11 +303,11 @@ function folhaCaixa() {
     const mostra = (c, v) => (v === null || v === undefined || v === '' ? 'vazio' : c === 'valor' ? reais(v) : c === 'data' || c === 'venc' ? curta(v) : c === 'dono' ? nomeDono(v) : c === 'local' ? nomeLocal(v) : typeof v === 'object' ? '' : String(v));
     const CAMPOS = { valor: 'valor', data: 'data', venc: 'vencimento', dono: 'de quem é', local: 'local', desc: 'nome', cat: 'categoria', status: 'situação', dia: 'dia' };
     const muda = (a, d) => { const l = Object.keys(CAMPOS).filter((c) => (a[c] ?? null) !== (d[c] ?? null)).map((c) => `${CAMPOS[c]}: de ${mostra(c, a[c])} para ${mostra(c, d[c])}`); return l.join('; ') || 'outros detalhes'; };
-    const linha = (r) => [NOMES[r.k], r.data && curta(r.data), nome(r), typeof r.valor === 'number' && reais(r.valor), r.k === 'gasto' && nomeDono(r.dono)].filter(Boolean).join(' · ');
+    const linha = (r) => !mostraDetalhe({ ...r }) ? `${NOMES[r.k]} (detalhe só na visão individual do dono)` : [NOMES[r.k], r.data && curta(r.data), nome(r), typeof r.valor === 'number' && reais(r.valor), r.k === 'gasto' && nomeDono(r.dono)].filter(Boolean).join(' · ');
     const gastos = p.novos.map(([, r]) => r).filter((r) => r.k === 'gasto'), outros = p.novos.length - gastos.length;
     return h('section', { class: 'folha' }, h('h2', {}, `Chegou da conversa: ${e.titulo}`),
       h('p', {}, [gastos.length > 0 && `${n(gastos.length, 'gasto novo', 'gastos novos')}, ${reais(gastos.reduce((a, g) => a + g.valor, 0))}`, n(outros, 'outro registro novo', 'outros registros novos'), n(p.retirados.length, 'registro a retirar', 'registros a retirar')].filter(Boolean).join('; ') || (p.alterados.length ? '' : 'Nada novo: tudo isto já está no painel.')),
-      p.alterados.length > 0 && h('div', {}, h('p', {}, h('strong', {}, `Muda o que já está no painel (${p.alterados.length}):`)), h('ul', { class: 'peq' }, p.alterados.map(([, a, d]) => h('li', {}, `${NOMES[d.k]} ${nome(a) || nome(d)}: ${muda(a, d)}`)))),
+      p.alterados.length > 0 && h('div', {}, h('p', {}, h('strong', {}, `Muda o que já está no painel (${p.alterados.length}):`)), h('ul', { class: 'peq' }, p.alterados.map(([, a, d]) => h('li', {}, mostraDetalhe(a) && mostraDetalhe(d) ? `${NOMES[d.k]} ${nome(a) || nome(d)}: ${muda(a, d)}` : linha(d))))),
       (p.repetidas.length > 0 || p.mantidos.length > 0) && h('p', { class: 'peq leve' }, [n(p.repetidas.length, 'compra já lançada não será repetida', 'compras já lançadas não serão repetidas'), n(p.mantidos.length, 'registro que vocês já classificaram ou apagaram fica como está', 'registros que vocês já classificaram ou apagaram ficam como estão')].filter(Boolean).join('; ')),
       p.novos.length + p.retirados.length > 0 && h('details', {}, h('summary', {}, 'Ver tudo antes de incluir'), h('ul', { class: 'peq' }, p.novos.map(([, r]) => h('li', {}, linha(r))), p.retirados.map(([, r]) => h('li', {}, `Retira: ${linha(r)}`)))),
       h('div', { class: 'linha' }, h('button', { class: 'forte', onclick: () => respondeEnvio(e, true, visto) }, p.regs.length ? 'Incluir no painel' : 'Entendi'), p.regs.length > 0 && h('button', { onclick: () => respondeEnvio(e, false) }, 'Recusar')));
@@ -324,6 +324,10 @@ function folhaCodigo() {
 }
 
 /* ---------- telas ---------- */
+/** De quem é um registro reservado: descontos em folha e as dívidas que eles abatem (mesmo nome). null = visível a todos. */
+const reservadoDe = (r) => (r.k === 'desconto' ? (r.dono === 'p1' || r.dono === 'p2' ? r.dono : null) : r.k === 'divida' || r.k === 'atrasado' ? lista(S.dados, 'desconto').find((d) => d.desc.trim().toLowerCase() === String(r.desc || '').trim().toLowerCase())?.dono || null : null);
+/** O detalhe reservado só aparece para o dono, e só na visão individual dele. É escolha de tela: não é uma tranca. */
+const mostraDetalhe = (r) => { const d = reservadoDe(r); return !d || (S.eu === d && T.visao === d); };
 const nomeDono = (d) => (d === 'casal' ? 'Casal' : d === 'aberto' ? 'A classificar' : C.config(S.dados).nomes[d]);
 const opDonos = () => [['casal', 'Despesa do casal'], ['p1', `Individual: ${nomeDono('p1')}`], ['p2', `Individual: ${nomeDono('p2')}`]];
 const temLocais = () => !!S.dados.itens.config?.locais;
@@ -351,7 +355,7 @@ function desenha() {
   };
   const controles = () => [seg(T.visao, [['p1', cfg.nomes.p1], ['p2', cfg.nomes.p2], ['nos', 'Conjunto']], (v) => { T.visao = v; desenha(); }, 'De quem'),
     seg(T.filtro, [['tudo', 'Tudo'], ['individual', 'Individuais'], ['casal', 'Do casal']], (v) => { T.filtro = v; desenha(); }, 'Quais despesas'), cicloTopo()];
-  const abas = { painel: () => [controles(), telaPainel(R, cfg)], gastos: () => [controles(), telaGastos(R)], contas: () => [controles(), telaContas(R)], dividas: telaDividas, ajustes: telaAjustes, relatorio: () => [cicloTopo(), telaRelatorio()], classificar: telaClassificar };
+  const abas = { painel: () => [controles(), telaPainel(R, cfg)], gastos: () => [controles(), telaGastos(R)], contas: () => [controles(), telaContas(R)], dividas: () => [seg(T.visao, [['p1', cfg.nomes.p1], ['p2', cfg.nomes.p2], ['nos', 'Conjunto']], (v) => { T.visao = v; desenha(); }, 'De quem'), telaDividas()], ajustes: telaAjustes, relatorio: () => [cicloTopo(), telaRelatorio()], classificar: telaClassificar };
   app.replaceChildren(h('header', { class: 'topo' }, h('h1', {}, { painel: 'Painel', gastos: 'Gastos', contas: 'Contas e receitas', dividas: 'Dívidas', ajustes: 'Ajustes', relatorio: 'Relatório do casal', classificar: 'Classificar compras' }[T.aba]),
     h('button', { id: 'estado', class: 'estado', onclick: () => { if (S.estado === 'local') vaiPara('ajustes'); else sincroniza().then(() => avisa('Tudo salvo.'), (e) => avisa(textoErro(e), 8000)); } })),
   h('main', {}, abas[T.aba]()),
@@ -540,6 +544,7 @@ function telaContas(R) {
   const bloco = (titulo, k, ocs, total) => {
     const parados = lista(S.dados, k).filter((i) => i.status && i.status !== 'ativa' && (T.visao === 'nos' || i.dono === T.visao || i.dono === 'casal'));
     const grupos = new Map(); for (const o of ocs) { const g = o.item.cat || o.item.bloco || titulo; if (!grupos.has(g)) grupos.set(g, []); grupos.get(g).push(o); }
+    if (k === 'desconto' && [...ocs.map((o) => o.item), ...parados].some((i) => !mostraDetalhe(i))) return h('section', { class: 'folha' }, h('h2', {}, `Descontos legais: ${reais(total)}`), h('p', { class: 'peq leve' }, 'Aqui aparece só a soma.'));
     return h('section', { class: 'folha' }, h('div', { class: 'linha' }, h('h2', {}, `${titulo}: ${reais(total)}`)), [...grupos].map(([g, l]) => [h('div', { class: 'grupo' }, h('span', {}, g), h('span', { class: 'num' }, reais(l.reduce((a, o) => a + o.parte, 0)))),
       l.map((o) => h('div', { class: 'par' }, h('button', { class: 'item', onclick: () => formConta(o.item.k, comId(o.item)) }, h('span', {}, o.item.desc, h('small', {}, `${curta(o.data)} · ${selo(o.item, o.reg)}`)), h('span', { class: 'num' }, reais(o.parte))),
         h('button', { class: o.real !== null ? 'pago' : '', onclick: () => formReal(o.item.k, comId(o.item), o) }, o.real !== null ? (k === 'fixa' ? '✓ Paga' : '✓ Real') : (k === 'fixa' ? 'Pagar' : 'Confirmar'))))]),
@@ -555,13 +560,14 @@ function telaContas(R) {
 }
 
 function telaDividas() {
-  const at = lista(S.dados, 'atrasado').sort((a, b) => (a.venc || '9') < (b.venc || '9') ? -1 : 1), dv = lista(S.dados, 'divida').sort((a, b) => b.valor - a.valor);
+  const at = lista(S.dados, 'atrasado').filter(mostraDetalhe).sort((a, b) => (a.venc || '9') < (b.venc || '9') ? -1 : 1), dv = lista(S.dados, 'divida').filter(mostraDetalhe).sort((a, b) => b.valor - a.valor);
   const abertos = at.filter((a) => !a.pago), grupos = new Map(); for (const a of at) { const g = a.grupo || 'Outros'; if (!grupos.has(g)) grupos.set(g, []); grupos.get(g).push(a); }
   const viva = dv.filter((d) => !['quitada', 'encerrada'].includes(d.status));
   return h('div', { class: 'grade' }, h('section', { class: 'folha' }, h('h2', {}, `Pagamentos atrasados: ${reais(abertos.reduce((s, a) => s + a.valor, 0))}`),
     [...grupos].map(([g, l]) => [h('div', { class: 'grupo' }, h('span', {}, g), h('span', { class: 'num' }, reais(l.filter((a) => !a.pago).reduce((s, a) => s + a.valor, 0)))), l.map((a) => h('button', { class: 'item', onclick: () => formAtrasado(comId(a)) }, h('span', {}, a.desc, h('small', {}, [a.pago ? '✓ pago' : a.venc ? `venceu em ${curta(a.venc)} ${a.venc.slice(0, 4)}` : 'sem data', a.obs].filter(Boolean).join(' · '))), h('span', { class: 'num' }, reais(a.valor))))]),
     !at.length && h('p', { class: 'leve' }, 'Nenhum pagamento atrasado lançado.'), h('p', {}, h('br'), h('button', { onclick: () => formAtrasado({}) }, 'Novo atrasado')), h('p', { class: 'peq leve' }, 'Os atrasados não entram no limite diário.')),
   h('section', { class: 'folha' }, h('h2', {}, `Saldo das dívidas: ${reais(viva.reduce((s, d) => s + d.valor, 0))}`), dv.map((d) => h('button', { class: 'item', onclick: () => formDivida(comId(d)) }, h('span', {}, d.desc, h('small', {}, [ESTADOS.find(([v]) => v === d.status)?.[1], d.obs].filter(Boolean).join(' · '))), h('span', { class: 'num' }, reais(d.valor)))),
+    lista(S.dados, 'divida').some((d) => reservadoDe(d) === S.eu && !mostraDetalhe(d)) && h('p', { class: 'peq leve' }, 'Há saldo que só aparece na sua visão individual e não está somado aqui.'),
     !dv.length && h('p', { class: 'leve' }, 'Nenhuma dívida cadastrada.'), h('p', {}, h('br'), h('button', { onclick: () => formDivida({}) }, 'Nova dívida'))));
 }
 
@@ -736,7 +742,8 @@ function importar(pronto) {
     avisa(`Dados importados.${n ? ` ${n} compra(s) já lançada(s) não foram repetidas.` : ''}`); }, { rotulo: 'Importar' });
 }
 function exportarAberto() {
-  formulario('Baixar cópia aberta', [h('p', {}, 'Este arquivo sai sem criptografia: quem o tiver lê tudo. Serve para conferência ou para montar planilhas. Não o deixe em pasta compartilhada.')], () => { const itens = Object.fromEntries(Object.entries(S.dados.itens).filter(([, r]) => !r.x && !['escrita', 'acesso', 'caixa', 'recebido'].includes(r.k)).map(([id, { u, ...r }]) => [id, r])); baixar(`painel-aberto-${C.hojeLocal()}.json`, JSON.stringify({ formato: 'painel-dados', itens }, null, 1)); }, { rotulo: 'Baixar mesmo assim' });
+  formulario('Baixar cópia aberta', [h('p', {}, 'Este arquivo sai sem criptografia: quem o tiver lê tudo. Serve para conferência ou para montar planilhas. Não o deixe em pasta compartilhada.')], () => { const alheio = (r) => { const d = reservadoDe(r); return d && d !== S.eu; }, somas = lista(S.dados, 'desconto').filter((r) => alheio(r) && (!r.status || r.status === 'ativa')).reduce((a, r) => a + r.valor, 0);
+    const itens = Object.fromEntries(Object.entries(S.dados.itens).filter(([, r]) => !r.x && !alheio(r) && !['escrita', 'acesso', 'caixa', 'recebido'].includes(r.k)).map(([id, { u, ...r }]) => [id, r])); baixar(`painel-aberto-${C.hojeLocal()}.json`, JSON.stringify({ formato: 'painel-dados', ...(somas ? { descontosLegaisSomados: somas } : {}), itens }, null, 1)); }, { rotulo: 'Baixar mesmo assim' });
 }
 
 inicio();
