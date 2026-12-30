@@ -11,7 +11,7 @@ export function origem() {
   if (c && !doLink) history.replaceState(null, '', `#${c}`); // mantém o código no endereço, para "Adicionar à Tela de Início"
   return c ? { codigo: c } : null;
 }
-export const linkPessoal = (o) => `${location.href.split('#')[0]}#${o.codigo}`;
+export const linkPessoal = (o) => `${location.origin}${location.pathname}#${o.codigo}`;
 
 async function pede(o, op) {
   let j;

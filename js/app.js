@@ -1,13 +1,22 @@
-import * as C from './calc.js?v=6';
-import * as K from './cofre.js?v=6';
-import { origem, lerNuvem, gravarNuvem, codigoDe, linkPessoal } from './nuvem.js';
-import { interpretar, sugerirCategoria, textoDoArquivo } from './leitura.js?v=6';
+import * as C from './calc.js?v=7';
+import * as K from './cofre.js?v=7';
+import { origem, lerNuvem, gravarNuvem, codigoDe, linkPessoal } from './nuvem.js?v=7';
+import { interpretar, sugerirCategoria, textoDoArquivo } from './leitura.js?v=7';
 
 const { reais, lerValor, lista } = C;
 const TRANCA_MIN = 15;
 // Cada abertura do painel tem a sua própria pendência; assim uma aba nunca apaga a de outra.
 const PREFIXO = 'painel-casa.pendente.', PENDENTE = `${PREFIXO}${Date.now()}.${Math.random().toString(36).slice(2, 8)}`, COPIA = 'painel-casa.copia'; // sempre criptografados
 const app = document.getElementById('app'), avisoEl = document.getElementById('aviso');
+// A versão aparece no rodapé de todas as telas. Ela vem do endereço deste arquivo (?v=), que muda a cada publicação.
+const VERSAO = +new URL(import.meta.url).searchParams.get('v') || 0;
+document.getElementById('versao').textContent = `Versão ${VERSAO}`;
+async function confereVersao() {
+  let nova; try { nova = (await (await fetch(new URL(`../versao.json?t=${Date.now()}`, import.meta.url), { cache: 'no-store' })).json()).versao; } catch { return; }
+  if (!(nova > VERSAO)) return;
+  // O endereço com ?v= obriga o navegador a buscar a página nova, em vez da cópia guardada.
+  document.getElementById('versao').replaceChildren(`Versão ${VERSAO}. `, h('button', { class: 'link', onclick: async () => { if (S) { try { await sincroniza(); } catch { avisa('Sem conexão agora. Tente de novo em instantes.'); return; } } location.replace(`${location.pathname}?v=${nova}${location.hash}`); } }, `Atualizar para a versão ${nova}`));
+}
 let onde = origem();
 let S = null; // sessão aberta: { bruta, acesso, acessos, dados, mudou, sinc }
 let T = { aba: 'painel', visao: 'nos', filtro: 'tudo', ref: C.hojeLocal() };
@@ -154,6 +163,7 @@ async function tranca(motivo) {
 let saiuEm = 0;
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) { saiuEm = Date.now(); return; }
+  confereVersao();
   if (!S) return;
   if (saiuEm && Date.now() - saiuEm > TRANCA_MIN * 60000) tranca('Trancado por falta de uso.');
   else { mexeu(); sincroniza().catch(() => {}).then(buscaCaixa); }
@@ -746,4 +756,4 @@ function exportarAberto() {
     const itens = Object.fromEntries(Object.entries(S.dados.itens).filter(([, r]) => !r.x && !alheio(r) && !['escrita', 'acesso', 'caixa', 'recebido'].includes(r.k)).map(([id, { u, ...r }]) => [id, r])); baixar(`painel-aberto-${C.hojeLocal()}.json`, JSON.stringify({ formato: 'painel-dados', ...(somas ? { descontosLegaisSomados: somas } : {}), itens }, null, 1)); }, { rotulo: 'Baixar mesmo assim' });
 }
 
-inicio();
+inicio(); confereVersao();
