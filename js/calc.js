@@ -24,11 +24,31 @@ export function cicloDe(diaInicio, data) {
   const fim = somaDias(isoDe(a2, m2, diaInicio), -1);
   return { ini, fim, n: difDias(ini, fim) + 1 };
 }
+/** Domingo de Páscoa do ano (regra do calendário gregoriano). */
+function pascoa(ano) {
+  const a = ano % 19, b = Math.floor(ano / 100), c = ano % 100, d = Math.floor(b / 4), e = b % 4, f = Math.floor((b + 8) / 25), g = Math.floor((b - f + 1) / 3), h = (19 * a + b - d - g + 15) % 30;
+  const i = Math.floor(c / 4), k = c % 4, l = (32 + 2 * e + 2 * i - h - k) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451), n = h + l - 7 * m + 114;
+  return isoDe(ano, Math.floor(n / 31), (n % 31) + 1);
+}
+const FERIADOS = new Set(['01-01', '04-21', '05-01', '09-07', '10-12', '11-02', '11-15', '11-20', '12-25']);
+/** Dia em que os bancos funcionam: de segunda a sexta, fora dos feriados nacionais, do Carnaval, da Sexta-feira Santa e de Corpus Christi. */
+export function diaUtil(iso) {
+  const s = diaSemana(iso); if (s === 0 || s === 6 || FERIADOS.has(iso.slice(5))) return false;
+  return ![-48, -47, -2, 60].includes(difDias(pascoa(+iso.slice(0, 4)), iso));
+}
+const utilPerto = (d, passo) => { while (!diaUtil(d)) d = somaDias(d, passo); return d; };
+/** Data em que, sem exceção, começa o ciclo daquele mês. Com `diaUtil[quem]`, o dia que cai em data sem banco passa para o dia útil seguinte (dia 1 = primeiro dia útil do mês).
+ *  Com `recesso[quem]`, em dezembro começa no último dia útil antes do recesso judiciário, que vai do dia 20 em diante. */
+export function inicioRegra(cfg, quem, mes) {
+  const dia = cfg.inicios[quem] || 1, d = `${mes}-${doisDig(dia)}`;
+  if (cfg.recesso?.[quem] && mes.endsWith('-12') && dia >= 15) return utilPerto(`${mes}-19`, -1);
+  return cfg.diaUtil?.[quem] ? utilPerto(d, 1) : d;
+}
 /** Ciclo de uma pessoa ("p1", "p2") ou do conjunto ("nos") com as exceções: `excecoes[quem]['aaaa-mm']` é a data em que começa, só daquela vez, o ciclo que pela regra começaria naquele mês.
  *  O ciclo anterior termina na véspera, sem dia sobrando nem repetido. `reg` guarda o período pela regra. */
 export function cicloEm(cfg, quem, data) {
   const dia = cfg.inicios[quem] || 1, ex = cfg.excecoes?.[quem] || {}, vizinho = (r, lado) => cicloDe(dia, lado > 0 ? somaDias(r.fim, 1) : somaDias(r.ini, -1));
-  const comeca = (r) => { const d = ex[r.ini.slice(0, 7)]; return d && dataValida(d) && Math.abs(difDias(r.ini, d)) <= MAX_DESVIO ? d : r.ini; };
+  const comeca = (r) => { const d = ex[r.ini.slice(0, 7)]; return d && dataValida(d) && Math.abs(difDias(r.ini, d)) <= MAX_DESVIO ? d : inicioRegra(cfg, quem, r.ini.slice(0, 7)); };
   const r0 = cicloDe(dia, data), r = data < comeca(r0) ? vizinho(r0, -1) : data >= comeca(vizinho(r0, 1)) ? vizinho(r0, 1) : r0;
   const ini = comeca(r), fim = somaDias(comeca(vizinho(r, 1)), -1);
   return { ini, fim, n: difDias(ini, fim) + 1, reg: r };
