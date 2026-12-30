@@ -172,6 +172,7 @@ export function medias(dados, visao, ciclo, hoje) {
     }
   }
   // Médias da mesma categoria usam o mesmo divisor, para as partes (por local) somarem a média inteira.
+  // A média `fixo` é a previsão que a pessoa deu: os gastos reais não a mudam.
   // A média com data de início (de) tem conta própria: só entram os ciclos dessa data em diante.
   const mapa = new Map(), mesesCat = new Map();
   const pega = (i) => {
@@ -183,13 +184,13 @@ export function medias(dados, visao, ciclo, hoje) {
     if (m.de && m.de > ciclo.fim) continue;
     const e = pega(m);
     e.de = !e.temBase ? m.de || null : e.de && m.de ? (m.de < e.de ? m.de : e.de) : null;
-    e.temBase = true; e.base += m.valor; e.meses = Math.max(e.meses, m.meses || 1);
+    e.temBase = true; e.fixo ||= !!m.fixo; e.base += m.valor; e.meses = Math.max(e.meses, m.meses || 1);
   }
   const grupo = (e) => `${e.dono}|${e.cat}`;
   for (const e of mapa.values()) if (!e.de) mesesCat.set(grupo(e), Math.max(mesesCat.get(grupo(e)) || 0, e.meses));
   const contam = (e) => (e.de ? anteriores.filter((c) => c.fim >= e.de) : anteriores);
   for (const g of gastos) if (!g.pontual && anteriores.some((c) => g.data >= c.ini && g.data <= c.fim)) { const e = pega({ ...g, dono: donoNaConta(g) }); if (contam(e).some((c) => g.data >= c.ini && g.data <= c.fim)) e.real += g.valor; }
-  return [...mapa.values()].map((e) => { const n = contam(e).length, meses = e.de ? e.meses : mesesCat.get(grupo(e)) || 0; return { cat: e.cat, dono: e.dono, local: e.local, suporta: e.suporta, ciclosReais: n, media: Math.round((e.base * meses + e.real) / Math.max(1, meses + n)) }; });
+  return [...mapa.values()].map((e) => { const n = contam(e).length, meses = e.de ? e.meses : mesesCat.get(grupo(e)) || 0; return { cat: e.cat, dono: e.dono, local: e.local, suporta: e.suporta, ciclosReais: n, media: e.fixo ? e.base : Math.round((e.base * meses + e.real) / Math.max(1, meses + n)) }; });
 }
 
 export function cor(gasto, limite, tolerancia) {
@@ -469,10 +470,11 @@ export function divide(g, partes) {
 }
 /** O que um conjunto de dados recebido mudaria no painel, já completado com o que existe. Nada é gravado aqui.
  *  estrito (caixa de entrada): o que foi apagado no painel continua apagado e o resultado precisa estar completo. */
+/** `outra`: a pessoa já confirmou que é outra compra, então não passa pela conferência de repetidas. */
 export function planejaEntrada(dados, novo, estrito) {
   const p = { regs: [], novos: [], alterados: [], retirados: [], repetidas: [], duvidas: [], mantidos: [] };
   const meus = Object.entries(dados.itens).filter(([id, g]) => g.k === 'gasto' && !g.x && !(id in novo)).map(([, g]) => g);
-  const chegam = Object.entries(novo).filter(([id, r]) => r.k === 'gasto' && !r.x && r.desc && (!dados.itens[id] || dados.itens[id].x)), vistos = cruza(meus, chegam.map(([, r]) => r)), ja = new Map(chegam.map(([id], i) => [id, vistos.get(i)]));
+  const chegam = Object.entries(novo).filter(([id, r]) => r.k === 'gasto' && !r.x && r.desc && !r.outra && (!dados.itens[id] || dados.itens[id].x)), vistos = cruza(meus, chegam.map(([, r]) => r)), ja = new Map(chegam.map(([id], i) => [id, vistos.get(i)]));
   const limpa = ({ u, ...r }) => JSON.stringify(Object.entries(r).filter(([, v]) => v !== undefined).sort(([a], [b]) => (a < b ? -1 : 1)));
   for (const [id, r] of Object.entries(novo)) {
     const a = dados.itens[id];

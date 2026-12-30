@@ -1,8 +1,8 @@
-import * as C from './calc.js?v=20';
-import * as K from './cofre.js?v=20';
-import * as R from './reserva.js?v=20';
-import { origem, lerNuvem, gravarNuvem, codigoDe, linkPessoal } from './nuvem.js?v=20';
-import { interpretar, sugerirCategoria, textoDoArquivo } from './leitura.js?v=20';
+import * as C from './calc.js?v=21';
+import * as K from './cofre.js?v=21';
+import * as R from './reserva.js?v=21';
+import { origem, lerNuvem, gravarNuvem, codigoDe, linkPessoal } from './nuvem.js?v=21';
+import { interpretar, sugerirCategoria, textoDoArquivo } from './leitura.js?v=21';
 
 const { reais, lerValor, lista } = C;
 const TRANCA_MIN = 15;
