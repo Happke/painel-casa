@@ -72,3 +72,4 @@ ol.passos{padding-left:22px;margin:0 0 12px}ol.passos li{margin-bottom:8px}
 .rola{overflow-x:auto;margin-bottom:12px}table{border-collapse:collapse;width:100%;font-size:.9rem}th,td{text-align:left;padding:9px 12px 9px 0;border-bottom:1px solid var(--linha);vertical-align:top}th{color:var(--leve);font-weight:600}
 @media print{nav.baixo,.so-tela,.estado,#aviso,.ciclo button{display:none!important}body{padding:0;background:#fff}.folha{border:0;padding:0}.rola{overflow:visible}}
 td small{display:block;color:var(--leve)}
+.loja{border-top:1px solid var(--linha);padding:12px 0}.loja .cab{display:flex;justify-content:space-between;gap:10px;overflow-wrap:anywhere}.loja small{display:block;margin-bottom:6px}.loja .loja{margin-left:12px}.salvar{position:sticky;top:0;z-index:4;display:flex;gap:10px;padding:10px 0;background:var(--papel)}

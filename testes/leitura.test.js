@@ -18,3 +18,13 @@ test('hífen solto não vira valor negativo nem ano', () => {
   const r = interpretar('22/12 Mercado - 50,00\n22/12 - 99 POP 25,00\n15/08 LOJA PARC 05/10 100,00\n23/12 AJUSTE -R$ 5,00', { hoje });
   assert.deepEqual(r.itens.map((i) => [i.data, i.valor]), [['2026-12-22', 5000], ['2026-12-22', 2500], ['2026-08-15', 10000], ['2026-12-23', -500]]);
 });
+test('faturas de cartão em planilha', () => {
+  const a = interpretar('Data;Horário;Descrição;Valor;Portador;Final do cartão;Valor em dólar;Cotação\n28/12/2026;12:19;LOJA   MODELO;R$ 1.072,71;FULANO DE TAL;0000;;\n18/12/2026;00:00;Pagamento Recebido;R$ -500,00;FULANO DE TAL;0000;;\n11/12/2026;00:00;Encargos ;R$ 62,46;FULANO DE TAL;0000;;', { hoje: '2026-12-30' }).itens;
+  assert.deepEqual(a.map((i) => [i.data, i.desc, i.valor, i.marcar]), [['2026-12-28', 'LOJA MODELO', 107271, true], ['2026-12-18', 'Pagamento Recebido', -50000, false], ['2026-12-11', 'Encargos', 6246, false]]); assert.equal(a[0].portador, 'FULANO DE TAL');
+  const b = interpretar('2026-12-28;MODELO.COM/X        .CIDADE GRA BRA;"1.017,00";Compras a vista;0000\n2026-12-18;PAGAMENTO DE FATURA;"6.813,86";Pagamentos;0000', { hoje: '2026-12-30' }).itens;
+  assert.deepEqual(b.map((i) => [i.desc, i.valor, i.marcar]), [['MODELO.COM/X', 101700, true], ['PAGAMENTO DE FATURA', 681386, false]]);
+});
+test('juros, multa, rotativo e parcelamento da fatura não são compras', () => {
+  const t = ['Juros de mora', 'Multa por atraso', 'IOF de financiamento', 'Crédito rotativo', 'Parcelamento de fatura', 'Pagamento', 'Encargos', 'Anuidade', 'LOJA MODELO'].map((d) => `28/12/2026;10:00;${d};R$ 10,00;FULANO;0000;;`).join('\n');
+  assert.deepEqual(interpretar(t, { hoje: '2026-12-30' }).itens.filter((i) => i.marcar).map((i) => i.desc), ['LOJA MODELO']);
+});
