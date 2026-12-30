@@ -1,8 +1,8 @@
-import * as C from './calc.js?v=25';
-import * as K from './cofre.js?v=25';
-import * as R from './reserva.js?v=25';
-import { origem, lerNuvem, gravarNuvem, codigoDe, linkPessoal } from './nuvem.js?v=25';
-import { interpretar, sugerirCategoria, textoDoArquivo } from './leitura.js?v=25';
+import * as C from './calc.js?v=26';
+import * as K from './cofre.js?v=26';
+import * as R from './reserva.js?v=26';
+import { origem, lerNuvem, gravarNuvem, codigoDe, linkPessoal } from './nuvem.js?v=26';
+import { interpretar, sugerirCategoria, textoDoArquivo } from './leitura.js?v=26';
 
 const { reais, lerValor, lista } = C;
 const TRANCA_MIN = 15;
@@ -310,7 +310,7 @@ const lerArquivoDados = (t) => lerDados(JSON.parse(t));
 function lerDados(j) {
   // 'painel-dados-2' traz registros parciais, que completam os existentes; versões antigas do painel o recusam.
   if (!['painel-dados', 'painel-dados-2'].includes(j.formato) || typeof j.itens !== 'object') throw new Error('formato');
-  const tipos = ['config', 'receita', 'desconto', 'fixa', 'media', 'gasto', 'dia', 'pago', 'atrasado', 'divida', 'guardado', 'limite', 'regra'], ok = {};
+  const tipos = ['config', 'receita', 'desconto', 'fixa', 'media', 'gasto', 'dia', 'pago', 'atrasado', 'divida', 'guardado', 'limite', 'saldo', 'regra'], ok = {};
   for (const [id, r] of Object.entries(j.itens)) {
     if (!tipos.includes(r?.k)) throw new Error('formato');
     if ('valor' in r && !Number.isSafeInteger(r.valor)) throw new Error('formato');
@@ -345,7 +345,7 @@ async function buscaCaixa() {
 }
 const novosDaCaixa = () => (S.chegou || []).filter((e) => { const r = S.dados.itens[`receb_${e.id}`]; return !r || r.x; });
 const nomeProprio = (e, a, d) => (Object.values(e.itens).some((r) => r.k === 'regra' && r.nome && r.nome === d.desc) ? { ...a, desc: d.desc } : a); // o nome antigo não aparece nem no resumo
-const NOMES = { config: 'Ajustes', receita: 'Receita', desconto: 'Desconto', fixa: 'Conta fixa', media: 'Média', dia: 'Dia sem gasto', pago: 'Pagamento', atrasado: 'Atrasado', divida: 'Dívida', guardado: 'Reserva', limite: 'Limite do cartão', regra: 'Regra de loja', gasto: 'Gasto' };
+const NOMES = { config: 'Ajustes', receita: 'Receita', desconto: 'Desconto', fixa: 'Conta fixa', media: 'Média', dia: 'Dia sem gasto', pago: 'Pagamento', atrasado: 'Atrasado', divida: 'Dívida', guardado: 'Reserva', limite: 'Limite do cartão', saldo: 'Saldo em conta', regra: 'Regra de loja', gasto: 'Gasto' };
 const planoDe = (e) => { try { const { [RECOMECO]: _, ...itens } = e.itens, p = C.planejaEntrada(S.dados, itens, true), r = planoRecomeco(e), junto = { ...S.dados.itens };
   for (const x of r?.compras || []) junto[x.id] = x.depois; for (const { id, ...x } of p.regs) junto[id] = x;
   const cor = C.corrigidas(junto, p.regs.filter((x) => x.k === 'regra')); for (const x of cor) junto[x.id] = { ...x.g, ...x.novo };
@@ -412,7 +412,7 @@ function folhaCodigo() {
 
 /* ---------- telas ---------- */
 /** De quem é um registro reservado: descontos em folha, dívidas, atrasados e parcelas individuais. null = visível a todos. */
-const reservadoDe = (r) => r.so || (['somadesc', 'amort', 'guardado', 'limite'].includes(r.k) ? r.dono : (r.k === 'desconto' || C.ehParcela(r)) && (r.dono === 'p1' || r.dono === 'p2') ? r.dono : (r.k === 'divida' || r.k === 'atrasado') && r.dono !== 'casal' ? r.dono || 'p1' : null);
+const reservadoDe = (r) => r.so || (['somadesc', 'amort', 'guardado', 'limite', 'saldo'].includes(r.k) ? r.dono : (r.k === 'desconto' || C.ehParcela(r)) && (r.dono === 'p1' || r.dono === 'p2') ? r.dono : (r.k === 'divida' || r.k === 'atrasado') && r.dono !== 'casal' ? r.dono || 'p1' : null);
 /** O detalhe reservado só aparece para o dono, e só na visão individual dele. Nos dados gravados, quem garante isso é a parte reservada (reserva.js). */
 const mostraDetalhe = (r) => { const d = reservadoDe(r); return !d || (S.eu === d && T.visao === d); };
 const nomeDono = (d) => (d === 'casal' ? 'Casal' : d === 'aberto' ? 'A classificar' : C.config(S.dados).nomes[d]);
@@ -453,8 +453,8 @@ function desenha() {
 
 let verBruta = false; // no Caminho do dinheiro: começa fechado, na receita líquida
 const SINAL = { verde: ['↓', 'abaixo do limite'], amarelo: ['=', 'no limite'], vermelho: ['↑', 'acima do limite'] };
-/** Atrasados não entram no limite nem na falta prevista. O valor individual só aparece na visão do dono; no conjunto, o aviso não traz valor. */
 const textoJuros = (a) => { const x = C.estimaJuros(a); return `Estimativa, com taxa de ${String(a.taxaMes / 100).replace('.', ',')}% ao mês: cerca de ${reais(x.porDia)} por dia. Até ${curta(a.jurosAte)}, por volta de ${reais(x.juros)} de juros e ${reais(x.iof)} de IOF.`; };
+/** Atrasados não entram no limite nem na falta prevista. O valor individual só aparece na visão do dono; no conjunto, o aviso não traz valor. */
 function foraDaConta() {
   if (T.visao === 'nos') return h('p', { class: 'peq leve' }, h('br'), 'Dívidas e pagamentos atrasados não entram nesta conta.');
   const l = lista(S.dados, 'atrasado').filter((a) => !a.pago && a.dono !== 'casal' && mostraDetalhe(a)), v = l.reduce((s, a) => s + a.valor, 0);
@@ -470,7 +470,7 @@ function telaPainel(R, cfg) {
   const falta = R.calendario.filter((d) => d.atrasadoLancar).length;
   const limite = Math.max(0, t.limiteHoje), acabou = t.diasAbertos === 0;
   const topo = h('section', { class: 'folha' },
-    h('div', { class: 'meta' }, h('div', {}, h('div', { class: 'leve' }, acabou ? 'Gasto variável do ciclo' : 'Limite por dia para caber no ciclo'), h('div', { class: 'grande num' }, reais(acabou ? t.real : limite)), noCiclo && t.gastoHoje !== 0 && h('div', {}, `Hoje: ${reais(t.gastoHoje)}. ${t.gastoHoje > limite ? `Passou ${reais(t.gastoHoje - limite)}.` : `Ainda cabem ${reais(limite - t.gastoHoje)}.`}`), !acabou && t.limiteHoje < 0 && h('div', { class: 'erro peq' }, `O gasto já passou ${reais(t.real - t.disponivelF)} do que cabia no ciclo.`)),
+    h('div', { class: 'meta' }, h('div', {}, h('div', { class: 'leve' }, acabou ? 'Gasto variável do ciclo' : 'Limite por dia para caber no ciclo (orçamento)'), h('div', { class: 'grande num' }, reais(acabou ? t.real : limite)), noCiclo && t.gastoHoje !== 0 && h('div', {}, `Hoje: ${reais(t.gastoHoje)}. ${t.gastoHoje > limite ? `Passou ${reais(t.gastoHoje - limite)}.` : `Ainda cabem ${reais(limite - t.gastoHoje)}.`}`), !acabou && t.limiteHoje < 0 && h('div', { class: 'erro peq' }, `O gasto já passou ${reais(t.real - t.disponivelF)} do que cabia no ciclo.`)),
       h('div', {}, h('div', { class: 'leve peq' }, 'Média de gasto por dia'), h('strong', { class: 'num' }, reais(t.mediaDia)))),
     h('p', { class: `previsao ${t.saldo < 0 ? 'falta' : 'sobra'}` }, acabou
       ? (t.saldo < 0 ? `O ciclo fechou ${reais(-t.saldo)} acima do que cabia.` : `O ciclo fechou com sobra de ${reais(t.saldo)}.`)
@@ -501,7 +501,7 @@ function telaPainel(R, cfg) {
       h('div', { class: 'peq' }, (u !== 0 || c.media !== 0 || !c.pontual) && `${reais(u)} de ${reais(c.media)}`, passou && p !== null && `, passou ${reais(u - c.media)}`, c.pontual !== 0 && h('span', { class: 'leve' }, `${u !== 0 || c.media !== 0 ? ', mais ' : ''}${reais(c.pontual)} em lançamento pontual`)),
       h('div', { class: 'trilho' }, h('span', { class: 't-prev', larg: `${(Math.max(0, c.media) / mc) * 100}%` }), h('span', { class: 't-real', larg: `${(Math.max(0, u) / mc) * 100}%` }))); })] : h('p', { class: 'leve' }, 'Sem gastos variáveis nesta visão.'),
   R.categorias.length > 0 && h('p', { class: 'peq leve' }, 'Barra forte: já gasto. Barra fraca: média do mês.'));
-  return [folhaCaixa(), topo, pend, h('div', { class: 'grade' }, h('div', {}, cal, T.filtro !== 'individual' && folhaCasal()), h('div', {}, caminho, T.visao === S.eu && [folhaLimite(), folhaGuardado()], cats))];
+  return [folhaCaixa(), folhaConferir(), noCiclo && T.visao === S.eu && folhaDinheiro(), topo, pend, h('div', { class: 'grade' }, h('div', {}, cal, T.filtro !== 'individual' && folhaCasal()), h('div', {}, caminho, T.visao === S.eu && [folhaLimite(), folhaGuardado()], cats))];
 }
 
 const svg = (tag, props, ...filhos) => { const e = document.createElementNS('http://www.w3.org/2000/svg', tag); for (const [k, v] of Object.entries(props)) e.setAttribute(k, v); e.append(...filhos.flat(3).filter(Boolean)); return e; };
@@ -741,12 +741,44 @@ function folhaGuardado(sempre) {
   return h('section', { class: 'folha' }, h('h2', {}, `Reserva disponível: ${reais(p.reduce((t, [, x]) => t + x.livre, 0))}`),
     p.map(([r, x]) => h('button', { class: 'item', onclick: () => formGuardado(comId(r)) }, h('span', {}, r.desc, h('small', {}, `Guardado ${reais(x.guardado)} · usado no cartão ${reais(x.usado)} · posição de ${curta(r.data)} ${r.data.slice(0, 4)}`), x.depois > 0 && h('small', {}, `Já desconta ${reais(x.depois)} em compras lançadas depois dessa data.`), r.obs && h('small', {}, r.obs)), h('span', { class: 'num' }, reais(x.livre)))),
     h('p', { class: 'peq leve' }, 'Não entra no limite diário nem na falta prevista. O que está livre para saque é o mesmo dinheiro que dá limite ao cartão: se sacar, o limite diminui. Só você vê este quadro.'),
-    sempre && h('p', {}, h('br'), h('button', { onclick: () => formGuardado({}) }, 'Nova reserva')));
+    sempre && h('p', {}, h('br'), h('button', { onclick: () => formGuardado({}) }, 'Nova reserva'), ' ', h('button', { onclick: () => formSaldo({}) }, 'Novo saldo em conta')));
 }
 function formGuardado(r) {
   const desc = txt(r.desc), valor = din(r.valor), usado = din(r.usado), forma = txt(r.forma), data = dt(r.data || C.hojeLocal()), obs = txt(r.obs, { maxlength: 300 });
   formulario(r.id ? 'Atualizar reserva' : 'Nova reserva', [campo('Nome', desc), h('div', { class: 'dois' }, campo('Total guardado (R$)', valor), campo('Já usado no cartão (R$)', usado)), campo('Data desta posição', data), campo('Cartão ligado a ela (opcional)', forma), h('p', { class: 'peq leve' }, 'As compras lançadas nesse cartão depois da data reduzem a parte livre.'), campo('Observação', obs)],
     () => { const v = lerValor(valor.value), u = usado.value.trim() ? lerValor(usado.value) : 0; if (v === null || u === null || !desc.value.trim() || !C.dataValida(data.value)) return 'Preencha o nome, o total guardado e a data.'; grava({ ...r, k: 'guardado', dono: S.eu, desc: desc.value.trim(), valor: v, usado: u, data: data.value, forma: forma.value.trim(), obs: obs.value.trim() }); }, { apagar: r.id && (() => apaga(r.id)) });
+}
+const dinAberto = {}; // o que ele deixou aberto no quadro do dinheiro continua aberto depois de um toque
+/** Quanto dá para gastar por dia com o dinheiro que existe, até a véspera do próximo salário. */
+function folhaDinheiro() {
+  const x = C.dinheiroAte(S.dados, S.eu, C.hojeLocal()); if (!x) return null;
+  const linha = (nome, det, valor, onclick) => h(onclick ? 'button' : 'div', { class: 'item', ...(onclick ? { onclick } : {}) }, h('span', {}, nome, det && h('small', {}, det)), h('span', { class: 'num' }, reais(valor)));
+  const abre = (n) => ({ open: !!dinAberto[n], ontoggle: (e) => { dinAberto[n] = e.target.open; } });
+  const pos = (r) => `informado em ${curta(r.data)}. Toque para atualizar`, fora = x.contas.filter((c) => c.fora), jur = lista(S.dados, 'atrasado').filter((a) => !a.pago && mostraDetalhe(a) && a.jurosAte && a.jurosAte <= x.fim && a.jurosAte >= C.hojeLocal()).map((a) => [a, C.estimaJuros(a)]).filter(([, j]) => j);
+  return h('section', { class: 'folha' }, h('h2', {}, 'Dinheiro até o próximo salário'),
+    h('div', { class: 'leve' }, 'Meta por dia, com o dinheiro que existe'), h('div', { class: 'grande num' }, reais(x.meta)),
+    h('p', { class: 'peq' }, `De ${curta(x.de)} a ${curta(x.fim)}, ${x.dias === 1 ? '1 dia' : `${x.dias} dias`}.`, x.comecou && x.gastoHoje !== 0 && ` Hoje já foram ${reais(x.gastoHoje)}: ${x.gastoHoje > x.meta ? `${reais(x.gastoHoje - x.meta)} acima da meta.` : `ainda cabem ${reais(x.meta - x.gastoHoje)}.`}`),
+    x.total <= 0 && h('div', { class: 'previsao falta espaco' }, h('p', {}, `O dinheiro não cobre o que vence até ${curta(x.fim)}: faltam ${reais(-x.total)}.`)),
+    h('p', { class: 'peq leve' }, 'Esta meta olha o dinheiro disponível. O limite do orçamento, logo abaixo, conta o salário inteiro do ciclo. Siga a menor das duas.'),
+    h('details', abre('conta'), h('summary', {}, `Ver a conta: ${reais(x.total)}`),
+      x.emConta.map(({ r, livre }) => linha(r.desc, pos(r), livre, () => formSaldo(comId(r)))), x.reservas.map(({ r, livre }) => linha(r.desc, `parte livre, ${pos(r)}`, livre, () => formGuardado(comId(r)))),
+      x.entradas > 0 && linha('Entradas depois dessa data', '', x.entradas), x.outros > 0 && linha('Outros gastos lançados depois dessa data', '', -x.outros),
+      x.contas.filter((c) => !c.fora).map((c) => linha(c.desc, `${c.paga ? 'paga' : c.data < x.de ? 'sem pagamento anotado' : 'vence'}, ${curta(c.data)}. Toque para não contar`, -c.valor, () => contaNoCaixa(c, false))),
+      x.cartao.filter((c) => c.falta > 0).map((c) => linha(`${c.r.desc}: o que o limite não cobre`, `livre ${reais(c.livre)}, cobranças automáticas ${reais(c.soma)}`, -c.falta, () => formLimite(comId(c.r)))),
+      linha('Disponível', '', x.total)),
+    fora.length > 0 && h('details', abre('fora'), h('summary', {}, `Não contei ${reais(fora.reduce((t, c) => t + c.valor, 0))} em ${fora.length === 1 ? '1 conta' : `${fora.length} contas`}`), fora.map((c) => linha(c.desc, `${curta(c.data)}. Toque para contar`, c.valor, () => contaNoCaixa(c, true)))),
+    x.cartao.map((c) => h('p', { class: 'peq' }, c.falta > 0 ? `${c.r.desc}: o limite livre já está comprometido com as cobranças automáticas. Não conte com ele.` : `${c.r.desc}: ${reais(c.sobra)} de limite livre, fora desta conta, porque limite é dívida.`)),
+    jur.map(([a, j]) => h('p', { class: 'peq' }, `Em ${curta(a.jurosAte)} entram por volta de ${reais(j.juros + j.iof)} em juros e IOF na fatura (${a.desc}). Esse valor também ocupa espaço no cartão.`)));
+}
+function contaNoCaixa(c, sim) { grava({ ...S.dados.itens[c.id], id: c.id, foraCaixa: !sim }); avisa(sim ? 'Agora entra na conta do dinheiro.' : 'Não entra mais na conta do dinheiro. Continua no orçamento.'); }
+function formSaldo(r) {
+  const desc = txt(r.desc), valor = din(r.valor), data = dt(C.hojeLocal()), forma = txt(r.forma);
+  formulario(r.id ? 'Atualizar saldo' : 'Novo saldo em conta', [campo('Conta', desc), campo('Saldo (R$)', valor), campo('Data do saldo', data), campo('Como aparece na forma de pagamento (opcional)', forma), h('p', { class: 'peq leve' }, 'Informe o saldo do fim do dia, já com os gastos dessa data. Depois, cada gasto lançado diminui o disponível.')],
+    () => { const v = lerValor(valor.value); if (v === null || !desc.value.trim() || !C.dataValida(data.value)) return 'Preencha a conta, o saldo e a data.'; grava({ ...r, k: 'saldo', dono: S.eu, desc: desc.value.trim(), valor: v, data: data.value, forma: forma.value.trim() }); }, { apagar: r.id && (() => apaga(r.id)) });
+}
+function folhaConferir() {
+  const l = T.visao === S.eu ? C.aConferir(S.dados).filter(({ g }) => C.donoNaConta(g) === S.eu || g.portador === S.eu || g.dono === 'casal') : []; if (!l.length) return null;
+  return h('section', { class: 'folha' }, h('h2', {}, l.length === 1 ? 'Confira esta cobrança' : 'Confira estas cobranças'), l.map(({ id, g, r }) => h('div', { class: 'previsao falta espaco' }, h('p', {}, h('strong', {}, `${g.desc}, ${curta(g.data)}, ${reais(g.valor)}. `), r.alerta), h('button', { onclick: () => grava({ ...S.dados.itens[id], id, visto: true }) }, 'Já conferi'))));
 }
 /** Limite livre do cartão de crédito, com aviso quando as cobranças automáticas até o fechamento não cabem nele. */
 function folhaLimite(sempre) {

@@ -34,7 +34,7 @@ label.marca{display:flex;gap:10px;align-items:flex-start;margin:0 0 14px}
 .ciclo{display:flex;align-items:center;justify-content:space-between;margin-bottom:12px}.ciclo button{width:44px;padding:0}.ciclo strong{text-align:center}
 /* número principal */
 .meta{display:flex;flex-wrap:wrap;gap:4px 28px;align-items:flex-end;justify-content:space-between}
-.meta .grande{font-size:clamp(2.3rem,11vw,3.4rem);font-weight:700;line-height:1.05;letter-spacing:-.02em}
+.meta .grande,.folha>.grande{font-size:clamp(2.3rem,11vw,3.4rem);font-weight:700;line-height:1.05;letter-spacing:-.02em}
 .previsao{margin:14px 0 0;padding:12px 14px;border-radius:8px;background:var(--suave)}.previsao.falta{background:var(--vm-f)}.previsao.sobra{background:var(--vd-f)}
 /* calendário */
 .cal{display:grid;grid-template-columns:repeat(7,1fr);gap:4px}.cal .sem{font-size:.76rem;color:var(--leve);text-align:center;padding-bottom:2px}
@@ -82,3 +82,4 @@ td small{display:block;color:var(--leve)}
 .cor{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:7px;vertical-align:-1px;background:var(--cor)}.passou{color:var(--vm-x)}
 .pizza{margin-bottom:20px}.pizza svg{display:block;width:100%;max-width:380px;margin:0 auto 6px}.pizza path{fill:none;stroke:var(--cor);stroke-width:34}.pizza .resta{stroke:color-mix(in srgb,var(--cor) 30%,var(--folha))}.pizza .alem{stroke:var(--vm);stroke-width:4}
 .fatia{cursor:pointer}.pizza text{fill:var(--tinta);font-size:11px;font-weight:600}.pizza text.passou{fill:var(--vm-x)}.pizza .meio{font-size:27px;font-weight:700}.pizza .sub{font-weight:400;fill:var(--leve)}.centro{text-align:center}
+.dois>*{min-width:0}

@@ -1,8 +1,8 @@
 // Parte reservada: os descontos em folha e as dívidas individuais de cada pessoa só abrem com a senha do dono.
 // No cofre comum fica cada registro reservado já trancado ("selado") e a soma dos descontos por ciclo ("somadesc")
 // e as amortizações já pagas, sem nome nem saldo ("amort").
-import * as K from './cofre.js?v=25';
-import { config, ocorrencias, somaDias, cicloDe, ehParcela } from './calc.js?v=25';
+import * as K from './cofre.js?v=26';
+import { config, ocorrencias, somaDias, cicloDe, ehParcela } from './calc.js?v=26';
 
 const PESSOAS = ['p1', 'p2'];
 
@@ -17,7 +17,7 @@ export function donos(itens) {
     if (r.x) return null;
     if (r.so) return r.so;
     if (r.k === 'desconto' || r.k === 'fixa') return porId.get(id) || null;
-    if (r.k === 'guardado' || r.k === 'limite') return PESSOAS.includes(r.dono) ? r.dono : null;
+    if (r.k === 'guardado' || r.k === 'limite' || r.k === 'saldo') return PESSOAS.includes(r.dono) ? r.dono : null;
     if (r.k === 'divida' || r.k === 'atrasado') return r.dono === 'casal' ? null : r.dono || 'p1'; // sem dono: cadastrada quando só a primeira pessoa tinha senha
     if (r.k === 'pago') return porId.get(r.conta) || null;
     if (r.k === 'caixa') return 'p1';
