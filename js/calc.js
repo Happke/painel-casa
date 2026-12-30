@@ -360,6 +360,32 @@ export function regraDeNome(regras, desc) {
   const t = ` ${String(desc).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()}`, tem = (l) => (l || []).some((n) => (n[0] === '=' ? t === ` ${n.slice(1)}` : t.includes(` ${n}`)));
   return regras.find((r) => Array.isArray(r.nomes) && tem(r.nomes) && !tem(r.exceto)) || null;
 }
+/** Regra com `nome`: o lançamento passa a se chamar assim e o nome que veio do banco não é guardado. Só age enquanto o nome antigo está lá. */
+export function comNome(g, regras) {
+  const r = regraDeNome(regras.filter((x) => x.nome), g.desc); if (!r || g.desc === r.nome) return g;
+  const para = g.dono === 'aberto' ? sugestaoDe(g, [r]) : '', [dono, local] = para.split('|');
+  return { ...g, desc: r.nome, cat: r.cat || g.cat, pontual: r.pontual || g.pontual, ...(para ? { dono, local: dono === 'casal' ? local || null : undefined, man: true, sug: undefined } : {}) };
+}
+/** Diz por que um gasto parece pontual, ou null se parece recorrente. Vale o tipo de gasto (categoria presente em pelo menos três ciclos), não só a loja;
+ *  dentro de um tipo recorrente, só é pontual o valor muito acima do habitual em loja que não se repete em outro ciclo. Sem três ciclos de histórico, não opina. */
+export function avaliaPontual(gastos, recorrentes = []) {
+  const ciclo = (d) => { const t = new Date(`${d}T00:00:00Z`); t.setUTCDate(t.getUTCDate() - 20); return t.toISOString().slice(0, 7); }, base = gastos.filter((g) => !g.x && g.valor > 0 && g.data);
+  const lojas = new Map(), cats = new Map(), poe = (m, k, c, v) => { if (!m.has(k)) m.set(k, { ciclos: new Set(), valores: [] }); m.get(k).ciclos.add(c); m.get(k).valores.push(v); };
+  for (const g of base) { const c = ciclo(g.data); poe(lojas, chaveLoja(g.desc), c, g.valor); if (!g.pontual) poe(cats, g.cat, c, g.valor); }
+  const historico = new Set(base.map((g) => ciclo(g.data))).size, meio = new Map([...cats].map(([k, x]) => [k, x.valores.sort((a, b) => a - b)[x.valores.length >> 1]]));
+  return (g) => {
+    if (historico < 3 || !(g.valor > 0)) return null;
+    const outros = new Set(lojas.get(chaveLoja(g.desc))?.ciclos); outros.delete(ciclo(g.data)); if (outros.size) return null;
+    const cat = cats.get(g.cat), recorre = recorrentes.includes(g.cat) || (g.cat !== 'Outros' && cat?.ciclos.size >= 3);
+    if (!recorre) return 'este tipo de gasto não se repete mês a mês';
+    return cat && g.valor > Math.max(50000, meio.get(g.cat) * 10) ? `valor muito acima do habitual em ${g.cat}` : null;
+  };
+}
+/** Gastos ainda sem marca de pontual que parecem ser. Os que uma pessoa marcou ou desmarcou (`pm`) ficam como estão. */
+export function pontuaisDe(dados) {
+  const l = Object.entries(dados.itens).filter(([, g]) => g.k === 'gasto' && !g.x), diz = avaliaPontual(l.map(([, g]) => g), Object.values(dados.itens).filter((m) => m.k === 'media' && !m.x).map((m) => m.cat));
+  return l.filter(([, g]) => !g.pontual && !g.pm && !g.parte && g.tot === undefined).map(([id, g]) => ({ id, g, motivo: diz(g) })).filter((x) => x.motivo);
+}
 /** Para quem sugerir. "titular" é a pessoa do cartão ou da conta. */
 export function sugestaoDe(g, regras) { const r = regraDeNome(regras, g.desc); return r ? (r.para === 'titular' ? g.portador || g.por || '' : r.para) : g.sug || ''; }
 /** Recomeço único da classificação: compras de cartão ou conta classificadas até `ate` voltam a "a classificar", com as sugestões; as de `firmes` ficam como a pessoa explicou.

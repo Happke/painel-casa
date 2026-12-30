@@ -218,3 +218,18 @@ test('pizza das médias: cor fixa por categoria, pontual fora, excesso e menores
   assert.deepEqual(r.fatias.map((f) => [f.cat, f.cor, f.pct]), [['B', 1, 130], ['A', 3, 50], ['Demais', 0, 50]]); assert.deepEqual([r.media, r.usado, r.pct], [1000, 660, 66]);
   assert.equal(C.fatias([], ['A']).pct, null);
 });
+test('regra com nome próprio: troca o nome uma vez e o extrato repetido ainda é reconhecido', () => {
+  const rs = [{ k: 'regra', loja: 'nome:r', nomes: ['loja de selos'], para: 'titular', nome: 'COFRE', cat: 'Reserva', pontual: true }], g = { k: 'gasto', dono: 'aberto', cat: 'Outros', data: '2026-10-01', valor: 900, desc: 'ACME LOJA DE SELOS S/A', portador: 'p1', sug: 'p2' };
+  const n = C.comNome(g, rs); assert.deepEqual([n.desc, n.cat, n.pontual, n.dono, n.sug], ['COFRE', 'Reserva', true, 'p1', undefined]); assert.equal(C.comNome(n, rs), n);
+  assert.equal(C.comNome({ ...g, dono: 'casal', local: 'l1' }, rs).dono, 'casal'); assert.equal(C.comNome({ ...g, desc: 'Selos' }, rs).desc, 'Selos');
+  assert.equal(C.cruza([n], [C.comNome({ ...g }, rs)]).get(0).certeza, true);
+});
+test('pontual: vale o tipo de gasto, o valor fora do habitual e a escolha da pessoa', () => {
+  const g = (data, desc, cat, valor, x = {}) => ({ k: 'gasto', dono: 'p1', data, desc, cat, valor, ...x }), itens = {};
+  ['2026-10-01', '2026-10-25', '2026-11-25'].forEach((d, i) => { itens[`r${i}`] = g(d, `Cantina ${'abc'[i]}`, 'Alimentação', 5000); itens[`m${i}`] = g(d, 'Atacado', 'Alimentação', 90000); });
+  Object.assign(itens, { festa: g('2026-11-26', 'Banquete', 'Alimentação', 95000), bar: g('2026-11-26', 'Nova', 'Alimentação', 4000), solto: g('2026-11-26', 'Conserto', 'Outros', 3000), meu: g('2026-11-26', 'Conserto dois', 'Outros', 3000, { pm: true }), c1: g('2026-10-02', 'Clube', 'Outros', 100), c2: g('2026-11-02', 'Clube', 'Outros', 100) });
+  // o atacado se repete e pesa na mediana só depois de contado; aqui a mediana é 5000
+  itens.r3 = g('2026-10-02', 'Cantina d', 'Alimentação', 5000);
+  assert.deepEqual(C.pontuaisDe({ itens }).map((x) => x.id), ['festa', 'solto']);
+  assert.equal(C.pontuaisDe({ itens: { a: itens.solto } }).length, 0);
+});
