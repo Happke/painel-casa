@@ -1,8 +1,8 @@
-import * as C from './calc.js?v=35';
-import * as K from './cofre.js?v=35';
-import * as R from './reserva.js?v=35';
-import { origem, lerNuvem, gravarNuvem, codigoDe, linkPessoal } from './nuvem.js?v=35';
-import { interpretar, sugerirCategoria, textoDoArquivo } from './leitura.js?v=35';
+import * as C from './calc.js?v=36';
+import * as K from './cofre.js?v=36';
+import * as R from './reserva.js?v=36';
+import { origem, lerNuvem, gravarNuvem, codigoDe, linkPessoal } from './nuvem.js?v=36';
+import { interpretar, sugerirCategoria, textoDoArquivo } from './leitura.js?v=36';
 
 const { reais, lerValor, lista } = C;
 const TRANCA_MIN = 15;
@@ -310,7 +310,7 @@ const lerArquivoDados = (t) => lerDados(JSON.parse(t));
 function lerDados(j) {
   // 'painel-dados-2' traz registros parciais, que completam os existentes; versões antigas do painel o recusam.
   if (!['painel-dados', 'painel-dados-2'].includes(j.formato) || typeof j.itens !== 'object') throw new Error('formato');
-  const tipos = ['config', 'receita', 'desconto', 'fixa', 'media', 'gasto', 'dia', 'pago', 'atrasado', 'divida', 'guardado', 'limite', 'saldo', 'regra'], ok = {};
+  const tipos = ['config', 'receita', 'desconto', 'fixa', 'media', 'gasto', 'dia', 'pago', 'atrasado', 'divida', 'guardado', 'limite', 'saldo', 'regra', 'ressarc', 'ressconf', 'emfolha'], ok = {};
   for (const [id, r] of Object.entries(j.itens)) {
     if (!tipos.includes(r?.k)) throw new Error('formato');
     if ('valor' in r && !Number.isSafeInteger(r.valor)) throw new Error('formato');
@@ -345,7 +345,7 @@ async function buscaCaixa() {
 }
 const novosDaCaixa = () => (S.chegou || []).filter((e) => { const r = S.dados.itens[`receb_${e.id}`]; return !r || r.x; });
 const nomeProprio = (e, a, d) => (Object.values(e.itens).some((r) => r.k === 'regra' && r.nome && r.nome === d.desc) ? { ...a, desc: d.desc } : a); // o nome antigo não aparece nem no resumo
-const NOMES = { config: 'Ajustes', receita: 'Receita', desconto: 'Desconto', fixa: 'Conta fixa', media: 'Média', dia: 'Dia sem gasto', pago: 'Pagamento', atrasado: 'Atrasado', divida: 'Dívida', guardado: 'Reserva', limite: 'Limite do cartão', saldo: 'Saldo em conta', regra: 'Regra de loja', gasto: 'Gasto' };
+const NOMES = { config: 'Ajustes', receita: 'Receita', desconto: 'Desconto', fixa: 'Conta fixa', media: 'Média', dia: 'Dia sem gasto', pago: 'Pagamento', atrasado: 'Atrasado', divida: 'Dívida', guardado: 'Reserva', limite: 'Limite do cartão', saldo: 'Saldo em conta', regra: 'Regra de loja', gasto: 'Gasto', ressarc: 'Pedido de ressarcimento', ressconf: 'Limite do ressarcimento de saúde', emfolha: 'Descontado em folha' };
 const planoDe = (e) => { try { const { [RECOMECO]: _, ...itens } = e.itens, p = C.planejaEntrada(S.dados, itens, true), r = planoRecomeco(e), junto = { ...S.dados.itens };
   for (const x of r?.compras || []) junto[x.id] = x.depois; for (const { id, ...x } of p.regs) junto[id] = x;
   const cor = C.corrigidas(junto, p.regs.filter((x) => x.k === 'regra')); for (const x of cor) junto[x.id] = { ...x.g, ...x.novo };
@@ -495,7 +495,7 @@ function telaPainel(R, cfg) {
     barra('− Contas fixas', t.fixas, 't-sai'), barra('− Variáveis (real + previsão)', t.disponivel - sobraFinal, 't-sai'), barra(sobraFinal < 0 ? '= Falta' : '= Sobra', Math.abs(sobraFinal), sobraFinal < 0 ? 't-falta' : 't-sobra'),
     T.visao !== 'nos' && h('p', { class: 'peq leve' }, `Das despesas do casal entra aqui a parte de ${nomeDono(T.visao)}: o que pagou de fato ou, enquanto isso não for anotado, o que lhe cabe pela regra do local.`));
   const cats = folhaVariaveis(R, hoje);
-  return [folhaCaixa(), folhaConferir(), noCiclo && T.visao === S.eu && folhaDinheiro(), topo, pend, h('div', { class: 'grade' }, h('div', {}, cal, T.filtro !== 'individual' && folhaCasal()), h('div', {}, caminho, T.visao === S.eu && [folhaLimite(), folhaGuardado()], cats))];
+  return [folhaCaixa(), folhaConferir(), noCiclo && T.visao === S.eu && folhaDinheiro(), topo, avisoRessarc(), pend, h('div', { class: 'grade' }, h('div', {}, cal, T.filtro !== 'individual' && folhaCasal()), h('div', {}, caminho, T.visao === S.eu && [folhaLimite(), folhaGuardado()], cats))];
 }
 
 const svg = (tag, props, ...filhos) => { const e = document.createElementNS('http://www.w3.org/2000/svg', tag); for (const [k, v] of Object.entries(props)) e.setAttribute(k, v); e.append(...filhos.flat(3).filter(Boolean)); return e; };
@@ -639,7 +639,7 @@ function telaRelatorio() {
       h('p', { class: 'peq' }, textoDiferenca(r.total)), r.total.qtdSemQuem > 0 && h('p', { class: 'peq erro' }, `O pago de fato não inclui ${semQuem(r.total)} sem anotação de quem pagou:`), listaSemQuem(r)),
     h('section', { class: 'folha' }, h('h2', {}, 'Estimado pela receita e real'), pp ? [tabela(['', cfg.nomes.p1, cfg.nomes.p2], [comp('Receita no ciclo', (x) => reais(x.renda)), comp('Parte na soma das receitas', (_, q) => prop(q)), comp('Caberia do previsto no ciclo', (x) => reais(x.previsto)), comp('Caberia do que já foi pago', (x) => reais(x.caberia)), comp('Pagou de fato', (x) => reais(x.pagou)), comp('Diferença', (x) => dif(x.diferenca)), comp('Da própria receita, destinaria (previsto)', (x) => prop(x.destinaria)), comp('Da própria receita, já destinou', (x) => prop(x.destinou))]), r.total.qtdSemQuem > 0 && h('p', { class: 'peq erro' }, `Fora da comparação: ${semQuem(r.total)} sem anotação de quem pagou.`)] : avisoReceita(rc), h('p', { class: 'peq leve' }, baseReceita(cfg))),
     NOMES_GRUPO().map(([l, n]) => [n, r.linhas.filter((x) => (x.local || 'nenhum') === l)]).filter(([, x]) => x.length).map(([n, x]) => h('section', { class: 'folha' }, h('h2', {}, n), tabela(['Despesa', 'Valor', 'Cabe a', 'Pagou'], x.map((i) => [sob(i.item.desc, curta(i.data)), reais(i.valor), nome(i.regra, i.valor), !i.pago ? 'a pagar' : i.efetivo === null ? 'sem anotação' : nome(i.efetivo, i.valor)])))),
-    (r.peloOutro.p1 !== 0 || r.peloOutro.p2 !== 0) && h('section', { class: 'folha' }, h('h2', {}, 'Despesas individuais que o outro pagou'), r.peloOutro.p1 !== 0 && h('p', {}, `${cfg.nomes.p1} pagou ${reais(r.peloOutro.p1)} de despesas individuais de ${cfg.nomes.p2}.`), r.peloOutro.p2 !== 0 && h('p', {}, `${cfg.nomes.p2} pagou ${reais(r.peloOutro.p2)} de despesas individuais de ${cfg.nomes.p1}.`), h('p', { class: 'peq leve' }, 'Não entram na divisão das despesas do casal.')),
+    (r.peloOutro.p1 !== 0 || r.peloOutro.p2 !== 0) && h('section', { class: 'folha' }, h('h2', {}, 'Despesas individuais que o outro pagou'), r.peloOutro.p1 !== 0 && h('p', {}, `${cfg.nomes.p1} pagou ${reais(r.peloOutro.p1)} de despesas individuais de ${cfg.nomes.p2}.`), r.naFolha.map((o) => h('p', { class: 'peq' }, `Inclui ${o.item.desc}: saúde de ${nomeDono(o.item.dono)}, paga por ${nomeDono(o.item.pagador)}, ${rs(o.valor)} descontados em folha.`)), r.peloOutro.p2 !== 0 && h('p', {}, `${cfg.nomes.p2} pagou ${reais(r.peloOutro.p2)} de despesas individuais de ${cfg.nomes.p1}.`), h('p', { class: 'peq leve' }, 'Não entram na divisão das despesas do casal.')),
     ciclos.length > 0 && h('section', { class: 'folha' }, h('h2', {}, 'Ciclo a ciclo'), tabela(['Ciclo', 'Regra dos locais', 'Pela receita', 'Pago de fato'], ciclos.reverse().map((k) => { const { total: t, receita } = resumo(k.ini); return [`${curta(k.ini)} a ${curta(k.fim)} ${k.fim.slice(0, 4)}`, pct(t.pctRegraPago), receita.pct === null ? 'pendente' : pct(receita.pct), sob(reais(t.base), pct(t.pctEfetivo))]; })), h('p', { class: 'peq leve' }, 'A regra dos locais e o pago de fato consideram só o que já foi pago e tem anotação de quem pagou.'))];
 }
 function formLocais() {
@@ -748,7 +748,7 @@ function telaContas(R) {
     const grupos = new Map(); for (const o of ocs) { const g = o.item.cat || o.item.bloco || titulo; if (!grupos.has(g)) grupos.set(g, []); grupos.get(g).push(o); }
     if (k === 'desconto' && [...ocs.map((o) => o.item), ...parados].some((i) => i.k === 'somadesc' || !mostraDetalhe(i))) return h('section', { class: 'folha' }, h('h2', {}, `Descontos legais: ${reais(total)}`), S.semDetalhe > 0 && T.visao === S.eu && avisoPreso());
     return h('section', { class: 'folha' }, h('div', { class: 'linha' }, h('h2', {}, `${titulo}: ${reais(total)}`)), [...grupos].map(([g, l]) => [h('div', { class: 'grupo' }, h('span', {}, g), h('span', { class: 'num' }, reais(l.reduce((a, o) => a + o.parte, 0)))),
-      l.map((o) => h('div', { class: 'par' }, h('button', { class: 'item', onclick: () => (o.item.k === 'amort' ? avisa('Este é um pagamento de dívida individual.', 6000) : formConta(o.item.k, comId(o.item))) }, h('span', {}, o.item.desc, h('small', {}, `${curta(o.data)} · ${selo(o.item, o.reg)}`)), h('span', { class: 'num' }, reais(o.parte))),
+      l.map((o) => h('div', { class: 'par' }, h('button', { class: 'item', onclick: () => (o.item.k === 'amort' ? avisa('Este é um pagamento de dívida individual.', 6000) : formConta(o.item.k, comId(o.item))) }, h('span', {}, o.item.desc, h('small', {}, `${curta(o.data)} · ${selo(o.item, o.reg)}`), mostraDetalhe(o.item) && [o.reg?.obs, o.item.obs].filter(Boolean).map((x) => h('small', {}, x))), h('span', { class: 'num' }, reais(o.parte))),
         o.item.k !== 'amort' && h('button', { class: o.real !== null ? 'pago' : '', onclick: () => formReal(o.item.k, comId(o.item), o) }, o.real !== null ? (k === 'fixa' ? '✓ Paga' : '✓ Real') : (k === 'fixa' ? 'Pagar' : 'Confirmar'))))]),
     !ocs.length && h('p', { class: 'leve' }, 'Nada cadastrado nesta visão.'),
     parados.length > 0 && h('details', {}, h('summary', {}, `Suspensas, quitadas ou encerradas (${parados.length})`), parados.map((i) => h('button', { class: 'item', onclick: () => formConta(k, comId(i)) }, h('span', {}, i.desc, h('small', {}, ESTADOS.find(([v]) => v === i.status)?.[1])), h('span', { class: 'num leve' }, reais(i.valor))))),
@@ -756,7 +756,7 @@ function telaContas(R) {
   };
   const meds = lista(S.dados, 'media').filter((m) => (T.visao === 'nos' || m.dono === T.visao || m.dono === 'casal') && (T.filtro === 'tudo' || (T.filtro === 'casal') === (m.dono === 'casal')));
   const s = (l) => l.reduce((a, o) => a + o.parte, 0);
-  return [bloco('Contas fixas', 'fixa', R.fixasF, s(R.fixasF)), bloco('Receitas', 'receita', R.receitas, R.totais.receita), bloco('Descontos em folha', 'desconto', R.descontos, R.totais.descontos),
+  return [bloco('Contas fixas', 'fixa', R.fixasF, s(R.fixasF)), bloco('Receitas', 'receita', R.receitas, R.totais.receita), bloco('Descontos em folha', 'desconto', R.descontos, R.totais.descontos), folhaContracheques(), folhaNaFolha(R), folhaRessarc(),
     h('section', { class: 'folha' }, h('h2', {}, 'Médias mensais das variáveis'), h('p', { class: 'peq leve' }, 'São o ponto de partida da previsão. Ciclos encerrados e lançados por inteiro passam a entrar na média sozinhos.'),
       meds.map((m) => h('button', { class: 'item', onclick: () => formMedia(comId(m)) }, h('span', {}, m.cat, h('small', {}, selo(m), m.de && m.de > C.hojeLocal() ? ` · a partir de ${curta(m.de)}` : '')), h('span', { class: 'num' }, reais(m.valor)))), h('p', {}, h('br'), h('button', { onclick: () => formMedia({}) }, 'Nova média')))];
 }
@@ -844,6 +844,85 @@ function telaDividas() {
     !dv.length && h('p', { class: 'leve' }, T.visao === 'nos' ? 'Nenhuma dívida do casal cadastrada.' : 'Nenhuma dívida cadastrada.'), h('p', {}, h('br'), h('button', { onclick: () => formDivida({}) }, 'Nova dívida'))), viva.filter((d) => d.posicao).map(folhaCorrigida), T.visao === S.eu && [folhaLimite(true), folhaGuardado(true)]);
 }
 
+/* ---------- ressarcimento de saúde ---------- */
+const mesExt = (m) => `${nomeMes[+m.slice(5, 7) - 1]}/${m.slice(0, 4)}`, SIT = { apedir: ['○', 'a pedir'], pedido: ['…', 'pedido'], recebido: ['✓', 'recebido'], negado: ['×', 'negado'] };
+let ressTodas = false;
+/** Contracheques já lançados: só na visão individual do dono. */
+function folhaContracheques() {
+  const l = T.visao === S.eu ? C.contracheques(S.dados, S.eu) : []; if (!l.length) return null;
+  const linha = (sinal) => (x) => h('div', { class: 'item' }, h('span', {}, x.desc), h('span', { class: 'num' }, `${sinal}${rs(x.valor)}`));
+  return h('section', { class: 'folha' }, h('h2', {}, 'Contracheques lançados'), l.map((m) => h('details', {}, h('summary', {}, `${mesExt(m.mes)}: líquido de ${rs(m.liquido)}`), m.receita.map(linha('')), m.desconto.map(linha('− ')))));
+}
+/** Saúde que já sai na folha: a parte paga pelo outro aparece para os dois; o detalhe das demais, só para o dono da folha. Não muda nenhum total. */
+function folhaNaFolha(R) {
+  const comum = C.pagoNaFolha(S.dados, R.ciclo).map((o) => [o.item.desc, `saúde de ${nomeDono(o.item.dono)}, paga por ${nomeDono(o.item.pagador)}`, o.valor]);
+  const meu = R.descontos.filter((o) => o.item.detalhe && mostraDetalhe(o.item)).flatMap((o) => o.item.detalhe.map((x) => [x.desc, x.obs, x.valor])), l = [...meu, ...comum]; if (!l.length) return null;
+  return h('section', { class: 'folha' }, h('h2', {}, `Saúde descontada em folha: ${rs(l.reduce((t, x) => t + x[2], 0))}`), l.map(([a, b, v]) => h('div', { class: 'item' }, h('span', {}, a, h('small', {}, `${b} · descontado em folha`)), h('span', { class: 'num' }, rs(v)))), h('p', { class: 'peq leve' }, 'Só para mostrar quem paga. Este dinheiro já saiu no salário líquido e não é somado de novo.'));
+}
+/** Nome de uma despesa de saúde: por inteiro para o dono dela ou se for do casal; para o outro, só o tipo. */
+const nomeSaude = (d) => (d.de === S.eu || d.de === 'casal' || !d.de ? d.desc : d.tipo);
+/** Aviso discreto na última semana do mês: sobra limite e há despesa marcada para pedir. */
+function avisoRessarc() {
+  const hoje = C.hojeLocal(), mes = hoje.slice(0, 7), l = C.limiteRessarc(S.dados, S.eu, mes);
+  if (T.visao !== S.eu || !l.livre || !l.qtdAPedir || C.somaDias(hoje, 7).slice(0, 7) === mes) return null;
+  return h('section', { class: 'folha' }, h('p', {}, `Ressarcimento de saúde: em ${mesExt(mes)} ainda cabem ${rs(l.livre)}, e há ${l.qtdAPedir === 1 ? '1 pedido por fazer' : `${l.qtdAPedir} pedidos por fazer`}. `, h('button', { onclick: () => vaiPara('contas') }, 'Ver')));
+}
+function folhaRessarc() {
+  const mes = C.hojeLocal().slice(0, 7), ds = C.despesasSaude(S.dados), com = ds.filter((d) => d.partes.length), sem = ds.filter((d) => !d.partes.length); if (!ds.length) return null;
+  const topo = (q) => { const l = C.limiteRessarc(S.dados, q, mes); return h('div', { class: 'ress' }, h('h3', {}, nomeDono(q)),
+    l.limite === null ? h('p', {}, 'Limite por mês ainda não informado. ', h('button', { onclick: () => vaiPara('ajustes') }, 'Informar')) : [h('div', { class: 'trilho cheio', role: 'img', 'aria-label': `${rs(l.usado)} usados de ${rs(l.limite)}` }, h('span', { class: 't-real', larg: `${l.limite > 0 ? Math.min(100, (l.usado / l.limite) * 100) : 0}%` })), h('p', {}, h('strong', {}, `Ainda cabem ${rs(l.livre)}`), ` em ${mesExt(mes)}. Usados ${rs(l.usado)} de ${rs(l.limite)}.`)],
+    h('p', { class: 'peq leve' }, `Pedido e ainda não recebido: ${rs(l.esperando)}. A pedir: ${rs(l.aPedir)}.`)); };
+  const linhaP = (d, p) => h('small', { class: `ress-${p.sit}` }, `${SIT[p.sit][0]} ${SIT[p.sit][1]} por ${nomeDono(p.por)} · ${rs(p.valor)} · ${mesExt(p.mes)}${p.sit === 'recebido' && p.folha && p.por === S.eu ? ` · veio ${rs(p.recebido)} na folha de ${mesExt(p.folha)}` : ''}`);
+  const linha = (d) => h('button', { class: 'item', onclick: () => abreRessarc(d.id) }, h('span', {}, nomeSaude(d), h('small', {}, `${curta(d.data)} ${d.data.slice(0, 4)} · ${d.de === 'casal' ? 'gasto do casal' : d.de === 'dep' ? `gasto de ${C.limiteRessarc(S.dados, 'p1', mes).terceiro || 'dependente'}` : d.de ? `gasto de ${nomeDono(d.de)}` : 'de quem é: a definir'}`), d.partes.map((p) => linhaP(d, p))), h('span', { class: 'num' }, rs(d.valor)));
+  return h('section', { class: 'folha' }, h('h2', {}, 'Ressarcimento de saúde'), h('div', { class: 'duos' }, topo('p1'), topo('p2')),
+    com.length > 0 && [h('h3', {}, 'Com pedido'), com.map(linha)],
+    sem.length > 0 && h('details', { open: ressTodas, ontoggle: (e) => { ressTodas = e.target.open; } }, h('summary', {}, `Despesas de saúde sem pedido (${sem.length})`), sem.map(linha)),
+    h('p', { class: 'peq leve' }, 'Este quadro é dos dois, para a mesma despesa não ser pedida duas vezes. O valor pedido só conta como receita quando cair na folha.'));
+}
+const acheDespesa = (id) => C.despesasSaude(S.dados).find((d) => d.id === id);
+const textoImpede = (m) => ({ outro: () => `Já pedido por ${nomeDono(m.por)}. Só dá para pedir de novo se aquele pedido for cancelado ou negado.`, dividir: () => 'Esta despesa já tem um pedido. Para pedir o resto em outro mês, informe em Ajustes que o órgão aceita dividir.', despesa: () => `O pedido passa do valor da despesa. Cabem ${rs(m.cabe)}.`, limite: () => `Passa do limite do mês. Cabem ${rs(m.cabe)}. Reduza o valor ou escolha outro mês.` })[m.motivo]();
+/** Uma despesa: os pedidos dela e, se couber, um novo. */
+function abreRessarc(id) {
+  const d = acheDespesa(id); if (!d) return;
+  if (!d.partes.length) return formRessarc(id, null);
+  const podeMais = d.item && d.resta > 0 && (!d.ativas.length || C.limiteRessarc(S.dados, d.por, C.hojeLocal().slice(0, 7)).divide === true);
+  const dlg = dialogo(nomeSaude(d), h('div', {}, h('p', {}, `${rs(d.valor)}, em ${curta(d.data)} ${d.data.slice(0, 4)}.`), d.por && h('p', {}, h('strong', {}, `Já marcado para ${nomeDono(d.por)}.`), ` ${nomeDono(d.por === 'p1' ? 'p2' : 'p1')} não pode pedir esta despesa.`),
+    d.partes.map((p) => h('button', { class: 'item', onclick: () => { dlg.close(); formRessarc(id, p); } }, h('span', {}, `${SIT[p.sit][0]} ${SIT[p.sit][1]} por ${nomeDono(p.por)}`, h('small', {}, `Mês do pedido: ${mesExt(p.mes)}${p.pedido ? ` · pedido em ${curta(p.pedido)}` : ''}. Toque para atualizar`)), h('span', { class: 'num' }, rs(p.valor)))),
+    h('div', { class: 'fim' }, h('button', { onclick: () => dlg.close() }, 'Fechar'), podeMais && h('button', { class: 'forte', onclick: () => { dlg.close(); formRessarc(id, null); } }, d.ativas.length ? 'Pedir o resto' : 'Pedir de novo'))));
+}
+function formRessarc(id, p0) {
+  const d = acheDespesa(id), hoje = C.hojeLocal(), p = p0 || { por: d.por || S.eu, mes: hoje.slice(0, 7), sit: 'apedir' }, livre = C.limiteRessarc(S.dados, p.por, p.mes).livre;
+  const por = escolhe(p.por, [['p1', nomeDono('p1')], ['p2', nomeDono('p2')]]), sit = escolhe(p.sit, C.SITUACOES_RESS.map((s) => [s, SIT[s][1][0].toUpperCase() + SIT[s][1].slice(1)])), mes = h('input', { type: 'month', value: p.mes }), valor = din(p.valor ?? Math.min(d.resta, livre || d.resta)), ped = dt(p.pedido);
+  const lim = C.limiteRessarc(S.dados, p.por, p.mes), outra = lim.terceiro, de = d.de && !outra ? null : escolhe(d.de || '', [['', 'Escolha'], ['p1', nomeDono('p1')], ['p2', nomeDono('p2')], ...(outra ? [['dep', outra]] : []), ['casal', 'Do casal']]);
+  const rec = din(p.recebido), quando = dt(p.receita ? S.dados.itens[p.receita]?.data : p.folha ? `${p.folha}-01` : ''), folha = h('input', { type: 'month', value: p.folha || '' }), como = escolhe(p.sit === 'recebido' ? (p.receita ? 'nova' : 'ja') : '', [['', 'Escolha'], ['ja', 'Já está dentro de uma receita lançada'], ['nova', 'Ainda não está: lançar como receita']]);
+  quando.addEventListener('change', () => { if (!folha.value && quando.value) folha.value = quando.value.slice(0, 7); });
+  const cPed = campo('Data do pedido', ped), cRec = h('div', {}, h('div', { class: 'dois' }, campo('Valor recebido (R$)', rec), campo('Dia em que caiu', quando), campo('Folha de', folha)), campo('Este crédito no painel', como), h('p', { class: 'peq leve' }, 'Se a folha já foi lançada com este valor dentro, escolha a primeira opção, para não somar duas vezes.'));
+  const ve = () => { cPed.hidden = sit.value === 'apedir'; cRec.hidden = sit.value !== 'recebido'; if (sit.value === 'pedido' && !ped.value) ped.value = hoje; }; sit.addEventListener('change', ve); ve();
+  const iguais = p0 ? [] : C.saudeParecidas(d, C.despesasSaude(S.dados)), presa = iguais.some((o) => o.ativas.length), certeza = h('input', { type: 'checkbox' });
+  formulario(p0 ? 'Atualizar pedido' : 'Pedir ressarcimento', [h('p', {}, `${nomeSaude(d)}: ${rs(d.valor)}, em ${curta(d.data)} ${d.data.slice(0, 4)}.`),
+    iguais.length > 0 && h('div', { class: 'previsao falta espaco' }, h('p', {}, h('strong', {}, 'Pode ser a mesma despesa lançada duas vezes.')), iguais.map((o) => h('p', { class: 'peq' }, `${nomeSaude(o)}, ${rs(o.valor)}, em ${curta(o.data)}${o.por ? `, já marcada para ${nomeDono(o.por)}` : ''}.`)), h('label', { class: 'marca' }, certeza, 'Conferi: são despesas diferentes')),
+    de && campo('De quem é o gasto', de), campo('Quem pede', por), campo('Situação', sit), h('div', { class: 'dois' }, campo('Valor do pedido (R$)', valor), campo('Mês do limite', mes)), cPed, cRec], () => {
+    const v = lerValor(valor.value), at = acheDespesa(id); if (!at) return 'Esta despesa não está mais no painel.';
+    if (!v || v < 0) return 'Confira o valor do pedido.'; if (!/^\d{4}-\d{2}$/.test(mes.value)) return 'Escolha o mês do limite.'; if (de && !de.value) return 'Diga de quem é o gasto.'; if (de?.value === 'dep' && lim.terceiroPor && por.value !== lim.terceiroPor) return `As despesas de ${lim.terceiro}, por enquanto, só ${nomeDono(lim.terceiroPor)} pode pedir.`; if (iguais.length && !certeza.checked) return presa ? 'Uma despesa parecida já foi marcada. Confira e marque a caixa se forem diferentes.' : 'Confira se não é a mesma despesa e marque a caixa.';
+    const nova = { id: p.id || novoId(), por: por.value, mes: mes.value, valor: v, sit: sit.value }, guardaRec = S.dados.itens[p.receita];
+    if (nova.sit !== 'apedir') { if (!C.dataValida(ped.value) || ped.value > hoje) return 'Confira a data do pedido.'; nova.pedido = ped.value; }
+    const m = C.impedeRessarc(S.dados, at, nova); if (m) return textoImpede(m);
+    const junto = [];
+    if (nova.sit === 'recebido') {
+      const r = lerValor(rec.value); if (!r || r < 0) return 'Confira o valor recebido.'; if (!C.dataValida(quando.value) || quando.value > hoje) return 'Confira o dia em que o valor caiu.'; if (!/^\d{4}-\d{2}$/.test(folha.value)) return 'Escolha a folha.'; if (!como.value) return 'Diga se este crédito já está em uma receita lançada.';
+      nova.recebido = r; nova.folha = folha.value;
+      if (como.value === 'nova') { nova.receita = p.receita || `ressrec_${nova.id}`; junto.push({ ...(guardaRec && !guardaRec.x ? guardaRec : {}), id: nova.receita, k: 'receita', dono: nova.por, desc: 'Crédito em folha (ressarcimento)', valor: r, data: quando.value, cat: 'Indenizatória', status: 'ativa' }); }
+    }
+    if (p.receita && !nova.receita && guardaRec && !guardaRec.x) junto.push({ id: p.receita, k: 'receita', x: true });
+    const partes = at.partes.some((x) => x.id === nova.id) ? at.partes.map((x) => (x.id === nova.id ? nova : x)) : [...at.partes, nova];
+    grava({ id: `ress_${id}`, k: 'ressarc', de: de ? de.value : at.de, valor: at.valor, data: at.data, partes }, ...junto); avisa('Pedido salvo.');
+  }, { apagar: p0 && (() => { const at = acheDespesa(id), resto = at.partes.filter((x) => x.id !== p0.id), r = S.dados.itens[p0.receita]; grava(resto.length ? { ...S.dados.itens[`ress_${id}`], id: `ress_${id}`, partes: resto } : { id: `ress_${id}`, k: 'ressarc', x: true }, ...(r && !r.x ? [{ id: p0.receita, k: 'receita', x: true }] : [])); avisa('Pedido cancelado.'); }) });
+}
+function folhaAjusteRessarc() {
+  const c = S.dados.itens.ressconf && !S.dados.itens.ressconf.x ? S.dados.itens.ressconf : { limites: {}, divide: {} }, op = [['', 'Ainda não sei'], ['s', 'Sim'], ['n', 'Não']], linha = (q) => { const v = din(c.limites?.[q] ?? null), dv = escolhe(c.divide?.[q] === true ? 's' : c.divide?.[q] === false ? 'n' : '', op); return { q, v, dv, no: h('div', { class: 'dois' }, campo(`Limite por mês, ${nomeDono(q)} (R$)`, v), campo('Aceita dividir um gasto em meses?', dv)) }; }, ls = ['p1', 'p2'].map(linha), erro = h('p', { class: 'erro', role: 'alert' });
+  return h('section', { class: 'folha' }, h('h2', {}, 'Ressarcimento de saúde'), h('form', { novalidate: true, onsubmit: (ev) => { ev.preventDefault(); const limites = {}, divide = {}; for (const l of ls) { const x = l.v.value.trim() ? lerValor(l.v.value) : null; if (l.v.value.trim() && (x === null || x < 0)) { erro.textContent = 'Confira os limites.'; return; } limites[l.q] = x; divide[l.q] = l.dv.value === '' ? null : l.dv.value === 's'; } grava({ ...c, id: 'ressconf', k: 'ressconf', limites, divide }); avisa('Limites salvos.'); } }, ls.map((l) => l.no), erro, h('button', { class: 'forte' }, 'Salvar limites')));
+}
+
 /* ---------- formulários ---------- */
 const txt = (v = '', p = {}) => h('input', { type: 'text', value: v, maxlength: 120, ...p });
 const din = (v) => h('input', { type: 'text', inputmode: 'decimal', value: paraCampo(v), placeholder: '0,00' });
@@ -880,7 +959,7 @@ function formGasto(g) {
   const diz = C.avaliaPontual(lista(S.dados, 'gasto'), lista(S.dados, 'media').map((m) => m.cat)), porque = h('p', { class: 'peq leve' }); let motivo = g.pontual ? g.motP : null, tocou = !!g.id;
   const avalia = () => { if (!tocou) { motivo = diz({ desc: desc.value, cat: cat.i.value.trim() || 'Outros', valor: lerValor(valor.value) || 0, data: C.dataValida(data.value) ? data.value : C.hojeLocal() }); if (!valor.value || !desc.value.trim()) motivo = null; pontual.checked = !!motivo; } porque.textContent = pontual.checked && motivo ? `Parece pontual: ${motivo}. Desmarque se não for.` : ''; };
   for (const c of [valor, desc, cat.i, data]) c.addEventListener('change', avalia); pontual.addEventListener('change', () => { tocou = true; if (!pontual.checked) motivo = null; avalia(); }); avalia();
-  const fg = formulario(g.id ? 'Editar gasto' : 'Novo gasto', [h('div', { class: 'dois' }, campo('Valor (R$)', valor), campo('Data', data)), campo('Onde ou o quê', desc), campo('De quem é a despesa', dono), cc.no, ressNo, cat.no, campo('Forma de pagamento (opcional)', forma), h('label', { class: 'marca' }, pontual, g.regular ? 'Pagamento regular com previsão própria: não entra na média das variáveis' : 'Compra pontual: não entra na média dos próximos meses'), porque, g.id && h('p', {}, h('button', { type: 'button', onclick: () => { fg.close(); formDividir(g); } }, 'Dividir em partes')), g.id && (g.parte || g.tot !== undefined) && h('p', { class: 'peq leve' }, g.parte ? 'É parte de uma compra dividida. Se excluir, o valor volta para a original.' : `Compra dividida; o total era ${reais(g.tot)}. Se excluir, as partes saem junto.`)], () => {
+  const fg = formulario(g.id ? 'Editar gasto' : 'Novo gasto', [h('div', { class: 'dois' }, campo('Valor (R$)', valor), campo('Data', data)), campo('Onde ou o quê', desc), campo('De quem é a despesa', dono), cc.no, ressNo, cat.no, campo('Forma de pagamento (opcional)', forma), h('label', { class: 'marca' }, pontual, g.regular ? 'Pagamento regular com previsão própria: não entra na média das variáveis' : 'Compra pontual: não entra na média dos próximos meses'), porque, g.id && h('p', {}, h('button', { type: 'button', onclick: () => { fg.close(); formDividir(g); } }, 'Dividir em partes'), g.cat === 'Saúde' && [' ', h('button', { type: 'button', onclick: () => { fg.close(); abreRessarc(g.id); } }, 'Ressarcimento')]), g.id && (g.parte || g.tot !== undefined) && h('p', { class: 'peq leve' }, g.parte ? 'É parte de uma compra dividida. Se excluir, o valor volta para a original.' : `Compra dividida; o total era ${reais(g.tot)}. Se excluir, as partes saem junto.`)], () => {
     const v = lerValor(valor.value); if (!v) return 'Confira o valor. Exemplo: 45,90'; if (!C.dataValida(data.value)) return 'Escolha a data.'; if (data.value > C.hojeLocal()) return 'A data está no futuro. Lance no dia em que gastar.'; if (!desc.value.trim()) return 'Escreva onde ou o que foi.';
     const x = cc.ler(); if (x.erro) return x.erro;
     grava(C.comNome({ ...g, ...x, k: 'gasto', pontual: pontual.checked || undefined, motP: pontual.checked && motivo ? motivo : undefined, pm: tocou && pontual.checked !== !!g.pontual ? true : g.pm, ress: (ress.checked && !ressNo.hidden) || undefined, por: g.por || S.eu, man: dono.value === 'aberto' && !g.man ? undefined : true, data: data.value, valor: v, desc: desc.value.trim(), dono: dono.value, cat: cat.i.value.trim() || 'Outros', forma: forma.value.trim() }, lista(S.dados, 'regra'))); avisa(g.id ? 'Gasto salvo.' : 'Gasto lançado.');
@@ -1026,6 +1105,7 @@ function telaAjustes() {
     h('section', { class: 'folha' }, h('h2', {}, 'Senhas'), h('p', {}, acessos.length > 1 ? 'Cada um já tem a própria senha.' : `Só ${nomeDono(S.eu)} tem senha por enquanto.`), h('div', { class: 'linha' }, h('button', { onclick: () => formSenhaOutro(outro) }, acessos.includes(outro) ? `Refazer a senha de ${nomeDono(outro)}` : `Criar a senha de ${nomeDono(outro)}`), h('button', { onclick: formMinhaSenha }, 'Trocar a minha senha'), h('button', { onclick: () => tranca('Trancado.') }, 'Trancar agora')), S.presos.length > 0 && h('p', {}, h('br'), h('button', { class: 'forte', onclick: formPresos }, 'Recuperar lançamentos presos à senha anterior')), h('p', { class: 'peq leve' }, h('br'), 'Os descontos em folha e as dívidas individuais de cada pessoa abrem só com a senha dela. Nas outras visões entram a soma dos descontos e as parcelas de dívida já pagas.'), h('p', { class: 'peq leve' }, 'Não existe “esqueci a senha”. Se um esquecer, o outro entra e cria uma nova para ele; só os descontos em folha e as dívidas individuais de quem esqueceu precisam ser cadastrados de novo.'))),
   h('div', {}, h('section', { class: 'folha' }, h('h2', {}, 'Início diferente em um ciclo'), h('p', {}, 'Para o mês em que o ciclo começou antes ou depois do dia de sempre. Os outros meses não mudam.'),
     listaExcecoes(cfg).map((x) => h('div', { class: 'par' }, h('div', { class: 'item' }, h('span', {}, `Começa em ${longa(x.data)}`, h('small', {}, `${x.quem} · pela regra, seria ${curta(x.regra)}`))), h('button', { 'aria-label': `Voltar ao padrão: ${x.quem}, ${curta(x.data)}`, onclick: () => { gravaExcecao([x.q], x.mes, null); avisa('Voltou ao dia de sempre.'); } }, 'Tirar'))), h('p', {}, h('br'), h('button', { onclick: formExcecao }, 'Definir outro início'))),
+    folhaAjusteRessarc(),
     h('section', { class: 'folha' }, h('h2', {}, 'Locais das despesas do casal'), h('p', {}, temLocais() ? `${cfg.locais.l1.nome}: cabe a ${cfg.nomes.p1}. ${cfg.locais.l2.nome}: cabe a ${cfg.nomes.p2}. ${cfg.locais.l3.nome}: cabe a quem lançou.` : 'Ainda não definidos.'), h('button', { onclick: formLocais }, 'Definir locais')), onde && h('section', { class: 'folha' }, h('h2', {}, 'Usar no iPhone'), h('p', {}, 'Abra o link pessoal no Safari, toque em Compartilhar e em Adicionar à Tela de Início. O link serve para os dois; cada um entra com a própria senha.'), h('button', { onclick: () => copia(linkPessoal(onde), 'Link copiado.') }, 'Copiar o link pessoal')),
     onde && folhaCodigo(),
     h('section', { class: 'folha' }, h('h2', {}, 'Arquivos'), h('div', { class: 'linha' }, h('button', { onclick: () => importar() }, 'Importar dados'), h('button', { onclick: async () => baixar(`cofre-${C.hojeLocal()}.json`, await montar(S)) }, 'Baixar cópia com senha'), h('button', { onclick: exportarAberto }, 'Baixar cópia aberta')))));

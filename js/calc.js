@@ -295,7 +295,8 @@ export function resumoCasal(dados, { dataRef, hoje }) {
     const p1 = pagoPorP1(g.valor, g); if (p1 === null) continue;
     if (g.dono === 'p2') peloOutro.p1 += p1; else peloOutro.p2 += g.valor - p1;
   }
-  return { cfg, ciclo, linhas, grupos, total, receita, peloOutro };
+  const naFolha = pagoNaFolha(dados, ciclo); for (const o of naFolha) peloOutro[o.item.pagador] += o.valor;
+  return { cfg, ciclo, linhas, grupos, total, receita, peloOutro, naFolha };
 }
 /** Despesas do casal (contas, médias e gastos) que ainda não têm local. Contas suspensas ou quitadas ficam de fora. */
 export const semLocal = (dados) => Object.entries(dados.itens).filter(([, i]) => !i.x && i.dono === 'casal' && ['fixa', 'media', 'gasto'].includes(i.k) && !LOCAIS.includes(i.local) && (!i.status || i.status === 'ativa')).map(([id, i]) => ({ ...i, id }));
@@ -407,6 +408,57 @@ export function lerLista(texto, { dono, ciclo, hoje, catPadrao = 'Outros', forma
 }
 /** Nome da loja reduzido às primeiras letras, para juntar "IFD*LOJA X LA" e "IFD*LOJA X LANCH". */
 export const chaveLoja = (desc) => { const t = String(desc).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase(), l = t.replace(/[^a-z]/g, '').slice(0, 18); return l || t.trim(); };
+/** Despesa individual de um que sai na folha do outro. É só informação: o dinheiro já está nos descontos de quem paga e não entra em nenhuma outra conta. */
+export function pagoNaFolha(dados, ciclo) {
+  return vivos(dados, 'emfolha').flatMap((i) => noCicloDe(i, ciclo, config(dados).inicios[i.pagador] || 1).map((o) => ({ ...o, item: i })));
+}
+/** Contracheques confirmados de uma pessoa, do mais novo para o mais antigo: só os meses com receita e desconto anotados. */
+export function contracheques(dados, quem) {
+  const meses = new Map();
+  for (const p of vivos(dados, 'pago')) { const i = dados.itens[p.conta]; if (!i || i.dono !== quem || i.data || (i.k !== 'receita' && i.k !== 'desconto')) continue; if (!meses.has(p.mes)) meses.set(p.mes, { mes: p.mes, receita: [], desconto: [] }); meses.get(p.mes)[i.k].push({ desc: p.desc || i.desc, valor: p.valor }); }
+  const soma = (l) => l.reduce((t, x) => t + x.valor, 0);
+  return [...meses.values()].filter((m) => m.receita.length && m.desconto.length).map((m) => ({ ...m, bruto: soma(m.receita), descontos: soma(m.desconto), liquido: soma(m.receita) - soma(m.desconto) })).sort((a, b) => (a.mes < b.mes ? 1 : -1));
+}
+/* ---------- ressarcimento de despesas de saúde ----------
+ * Um registro por despesa, com id fixo (`ress_` + id do lançamento): os dois escrevem no mesmo lugar, então não nascem dois pedidos em separado.
+ * `partes`: [{ id, por, mes, valor, sit, pedido, recebido, folha, receita }]. Parte negada não prende a despesa. */
+export const SITUACOES_RESS = ['apedir', 'pedido', 'recebido', 'negado'];
+const vale = (p) => p.sit !== 'negado', nomeSimples = (d) => String(d || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+export const tipoSaude = (desc) => { const d = nomeSimples(desc); return /farma|droga|panvel|raia|pague menos|remedio/.test(d) ? 'Farmácia' : /consulta/.test(d) ? 'Consultas' : 'Despesa de saúde'; };
+/** Despesas de saúde dos dois e do casal, da mais nova para a mais antiga, com os pedidos de cada uma. */
+export function despesasSaude(dados) {
+  const reg = (id) => { const r = dados.itens[`ress_${id}`]; return r && !r.x && r.k === 'ressarc' ? r : null; }, saida = [];
+  const poe = (id, item, valor, data, quem) => { const r = reg(id), ativas = (r?.partes || []).filter(vale), pedido = ativas.reduce((t, p) => t + p.valor, 0); saida.push({ id, item, desc: item.desc, tipo: tipoSaude(item.desc), valor, data, de: r?.de || (item.dono === 'aberto' ? item.portador || item.sug || null : item.dono), quem, partes: r?.partes || [], ativas, por: ativas[0]?.por || null, resta: Math.max(0, valor - pedido) }); };
+  for (const [id, g] of Object.entries(dados.itens)) {
+    if (g.x) continue;
+    if (g.k === 'gasto' && g.cat === 'Saúde' && g.valor > 0) poe(id, g, g.valor, g.data, g.quem || g.portador);
+    else if (g.k === 'pago' && g.valor > 0) { const c = dados.itens[g.conta]; if (c && c.k === 'fixa' && c.cat === 'Saúde' && !c.x) poe(id, c, g.valor, g.mes.length > 7 ? g.mes : c.data || `${g.mes}-${String(c.dia || 1).padStart(2, '0')}`, g.quem); }
+  }
+  for (const [id, r] of Object.entries(dados.itens)) if (r.k === 'ressarc' && !r.x && r.partes?.some(vale) && !saida.some((d) => `ress_${d.id}` === id)) saida.push({ id: id.slice(5), item: null, desc: 'Lançamento apagado do painel', tipo: 'Lançamento apagado do painel', valor: r.valor, data: r.data, de: r.de, partes: r.partes, ativas: r.partes.filter(vale), por: r.partes.find(vale).por, resta: 0 });
+  return saida.sort((a, b) => (a.data < b.data ? 1 : a.data > b.data ? -1 : 0));
+}
+/** Lançamentos que podem ser a mesma despesa: mesmo valor, até 5 dias de diferença e nome do fornecedor em comum. */
+export function saudeParecidas(d, todas) {
+  const palavras = (t) => new Set(nomeSimples(t).split(/[^a-z]+/).filter((p) => p.length >= 4 && !['ltda', 'filial', 'compra'].includes(p))), minhas = palavras(d.desc);
+  return todas.filter((o) => o.id !== d.id && o.valor === d.valor && Math.abs(difDias(o.data, d.data)) <= 5 && (chaveLoja(o.desc) === chaveLoja(d.desc) || [...palavras(o.desc)].some((p) => minhas.has(p))));
+}
+/** Limite de cada um no mês: pedido e recebido ocupam o limite do mês a que o pedido se refere; "a pedir" ainda não ocupa. */
+export function limiteRessarc(dados, por, mes, fora) {
+  const conf = dados.itens.ressconf && !dados.itens.ressconf.x ? dados.itens.ressconf : {}, limite = conf.limites?.[por] ?? null;
+  const partes = vivos(dados, 'ressarc').flatMap((r) => r.partes).filter((p) => p.por === por && p.id !== fora), soma = (l) => l.reduce((t, p) => t + p.valor, 0), doMes = partes.filter((p) => p.mes === mes);
+  const usado = soma(doMes.filter((p) => p.sit === 'pedido' || p.sit === 'recebido'));
+  return { limite, terceiro: conf.terceiro || null, terceiroPor: conf.terceiroPor || null, divide: conf.divide?.[por] ?? null, usado, livre: limite === null ? null : Math.max(0, limite - usado), aPedir: soma(partes.filter((p) => p.sit === 'apedir')), qtdAPedir: partes.filter((p) => p.sit === 'apedir').length, esperando: soma(partes.filter((p) => p.sit === 'pedido')), recebido: soma(partes.filter((p) => p.sit === 'recebido').map((p) => ({ valor: p.recebido || 0 }))) };
+}
+/** O que impede esta parte de ser gravada, ou null. `d` vem de despesasSaude, relida na hora de salvar. */
+export function impedeRessarc(dados, d, p) {
+  const outras = d.ativas.filter((x) => x.id !== p.id); if (!vale(p)) return null;
+  const alheia = outras.find((x) => x.por !== p.por); if (alheia) return { motivo: 'outro', por: alheia.por };
+  const l = limiteRessarc(dados, p.por, p.mes, p.id);
+  if (outras.length && l.divide !== true) return { motivo: 'dividir' };
+  if (p.valor + outras.reduce((t, x) => t + x.valor, 0) > d.valor) return { motivo: 'despesa', cabe: Math.max(0, d.valor - outras.reduce((t, x) => t + x.valor, 0)) };
+  if (p.sit !== 'apedir' && l.limite !== null && p.valor > l.livre) return { motivo: 'limite', cabe: l.livre };
+  return null;
+}
 /** Quadro das variáveis: realizado x média (sem os pontuais), gasto total x o que cabe no ciclo, e a situação de cada categoria com os gastos que a formam. */
 export function quadroVariaveis(R) {
   const compara = (feito, total) => ({ feito, total, resta: Math.max(0, total - feito), passou: Math.max(0, feito - total), pct: total > 0 ? Math.round((feito / total) * 100) : null, fracao: total > 0 ? Math.min(1, Math.max(0, feito / total)) : feito > 0 || total < 0 ? 1 : 0 });
@@ -540,6 +592,7 @@ export function planejaEntrada(dados, novo, estrito) {
       r.coberto = junto;
     }
     if (a?.k === 'selado' && !a.x) { p.mantidos.push([id, r]); continue; } // detalhe trancado que esta senha não abre
+    if (a?.k === 'ressconf' && !a.x) { delete r.limites; delete r.divide; } // já ajustados no painel
     if (a?.k === 'regra' && !a.x && a.para === 'feito') continue; // acerto único já respondido
     if (r.x) { if (a && !a.x) { if (r.k === 'gasto' && a.cartao && a.dono !== 'aberto') p.mantidos.push([id, a]); else { p.regs.push({ id, k: a.k, x: true }); p.retirados.push([id, a]); } } else if (!a && !estrito) p.regs.push({ id, k: r.k, x: true }); continue; }
     const acerta = r.acerto && a && !a.x && !a.acerto && a.tot === undefined; // correção pedida pela pessoa: vale uma vez, mesmo em compra já classificada
@@ -622,6 +675,6 @@ export function posicaoLimite(r, dados, hoje, ate = r.fecha) {
 function confereRegistro(r) {
   const texto = (v) => typeof v === 'string' && v.trim() !== '', valor = Number.isSafeInteger(r.valor), dono = ['p1', 'p2', 'casal', 'aberto'].includes(r.dono), dia = (v) => typeof v === 'string' && dataValida(v);
   const ok = { gasto: () => valor && dono && texto(r.desc) && texto(r.cat) && dia(r.data), receita: () => valor && dono && texto(r.desc), desconto: () => valor && dono && texto(r.desc), fixa: () => valor && dono && texto(r.desc),
-    media: () => valor && dono && texto(r.cat), dia: () => dono, pago: () => valor && texto(r.conta) && texto(r.mes), atrasado: () => valor && texto(r.desc) && (!r.venc || dia(r.venc)), divida: () => valor && texto(r.desc) && (!r.posicao || dia(r.posicao)) && [['indices', 'mes'], ['pagos', 'data'], ['titulos', 'venc']].every(([l, c]) => r[l] === undefined || (Array.isArray(r[l]) && r[l].every((i) => Number.isSafeInteger(i.valor) && i.valor > 0 && dia(c === 'mes' ? `${i.mes}-01` : i[c])))), limite: () => valor && texto(r.desc) && texto(r.forma) && dono && dia(r.data) && dia(r.fecha) && (r.previstas === undefined || (Array.isArray(r.previstas) && r.previstas.every((p) => texto(p.desc) && Number.isSafeInteger(p.valor) && p.dia >= 1 && p.dia <= 31))), saldo: () => valor && texto(r.desc) && dono && dia(r.data), guardado: () => valor && texto(r.desc) && dono && dia(r.data) && (r.usado === undefined || Number.isSafeInteger(r.usado)), regra: () => texto(r.loja) && texto(r.para), config: () => true }[r.k];
+    media: () => valor && dono && texto(r.cat), dia: () => dono, pago: () => valor && texto(r.conta) && texto(r.mes), atrasado: () => valor && texto(r.desc) && (!r.venc || dia(r.venc)), divida: () => valor && texto(r.desc) && (!r.posicao || dia(r.posicao)) && [['indices', 'mes'], ['pagos', 'data'], ['titulos', 'venc']].every(([l, c]) => r[l] === undefined || (Array.isArray(r[l]) && r[l].every((i) => Number.isSafeInteger(i.valor) && i.valor > 0 && dia(c === 'mes' ? `${i.mes}-01` : i[c])))), limite: () => valor && texto(r.desc) && texto(r.forma) && dono && dia(r.data) && dia(r.fecha) && (r.previstas === undefined || (Array.isArray(r.previstas) && r.previstas.every((p) => texto(p.desc) && Number.isSafeInteger(p.valor) && p.dia >= 1 && p.dia <= 31))), saldo: () => valor && texto(r.desc) && dono && dia(r.data), guardado: () => valor && texto(r.desc) && dono && dia(r.data) && (r.usado === undefined || Number.isSafeInteger(r.usado)), regra: () => texto(r.loja) && texto(r.para), config: () => true, ressconf: () => typeof r.limites === 'object', emfolha: () => valor && texto(r.desc) && ['p1', 'p2'].includes(r.dono) && ['p1', 'p2'].includes(r.pagador) && r.dono !== r.pagador, ressarc: () => valor && dia(r.data) && Array.isArray(r.partes) && r.partes.every((p) => Number.isSafeInteger(p.valor) && ['p1', 'p2'].includes(p.por) && SITUACOES_RESS.includes(p.sit) && dia(`${p.mes}-01`)) }[r.k];
   if (!ok?.()) throw new Error('formato');
 }

@@ -1,6 +1,6 @@
 // Leitura de notas, faturas e contas, feita inteiramente dentro do aparelho.
 // Nenhum documento é enviado para a internet. O resultado é sempre uma sugestão, para a pessoa conferir.
-import { lerValor, dataValida, somaDias } from './calc.js?v=35';
+import { lerValor, dataValida, somaDias } from './calc.js?v=36';
 
 const MESES = { jan: 1, fev: 2, mar: 3, abr: 4, mai: 5, jun: 6, jul: 7, ago: 8, set: 9, out: 10, nov: 11, dez: 12 };
 const VALOR = String.raw`(?:[-−–](?=\d|R\$))?(?:R\$\s*[-−–]?)?(?:\d{1,3}(?:\.\d{3})+|\d+),\d{2}[-−–]?`; // sinal só vale colado ao valor
