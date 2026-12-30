@@ -233,3 +233,13 @@ test('pontual: vale o tipo de gasto, o valor fora do habitual e a escolha da pes
   assert.deepEqual(C.pontuaisDe({ itens }).map((x) => x.id), ['festa', 'solto']);
   assert.equal(C.pontuaisDe({ itens: { a: itens.solto } }).length, 0);
 });
+test('ciclo com início excepcional: vizinhos se encaixam e o que é mensal conta uma vez', () => {
+  const cfg = { inicios: { p1: 21, p2: 1, nos: 21 }, excecoes: { p1: { '2026-12': '2026-12-18' }, p2: { '2027-01': '2026-12-29', '2027-02': '2027-02-04' } } };
+  const v = (q, d) => { const { ini, fim, n } = C.cicloEm(cfg, q, d); return [ini, fim, n]; };
+  assert.deepEqual([v('p1', '2026-12-17'), v('p1', '2026-12-18'), v('p1', '2027-01-20'), v('p1', '2027-01-21')], [['2026-11-21', '2026-12-17', 27], ['2026-12-18', '2027-01-20', 34], ['2026-12-18', '2027-01-20', 34], ['2027-01-21', '2027-02-20', 31]]);
+  assert.deepEqual([v('p2', '2026-12-28'), v('p2', '2026-12-29'), v('p2', '2027-02-03'), v('p2', '2027-02-04')], [['2026-12-01', '2026-12-28', 28], ['2026-12-29', '2027-02-03', 37], ['2026-12-29', '2027-02-03', 37], ['2027-02-04', '2027-02-28', 25]]);
+  for (const q of ['p1', 'p2', 'nos']) for (let d = '2026-10-01', c = null; d < '2027-04-01'; d = C.somaDias(d, 1)) { const x = C.cicloEm(cfg, q, d); assert.ok(d >= x.ini && d <= x.fim); if (c && x.ini !== c.ini) assert.equal(x.ini, C.somaDias(c.fim, 1)); c = x; }
+  const itens = { config: { k: 'config', ...cfg, inicio: '2026-12-21' }, r: { k: 'receita', dono: 'p1', desc: 'Renda', valor: 1000, dia: 21 }, f: { k: 'fixa', dono: 'p1', desc: 'Conta', valor: 100, dia: 19 }, u: { k: 'fixa', dono: 'p1', desc: 'Única', valor: 7, data: '2026-12-19' }, g: { k: 'gasto', dono: 'p1', data: '2026-12-18', valor: 30, desc: 'x', cat: 'y' } };
+  const R = (d) => { const t = C.calcular({ itens }, { visao: 'p1', dataRef: d, hoje: '2026-12-30' }).totais; return [t.receita, t.fixas, t.real]; };
+  assert.deepEqual([R('2026-12-10'), R('2026-12-30'), R('2027-02-01')], [[1000, 100, 0], [1000, 107, 30], [1000, 100, 0]]);
+});

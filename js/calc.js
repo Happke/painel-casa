@@ -24,6 +24,21 @@ export function cicloDe(diaInicio, data) {
   const fim = somaDias(isoDe(a2, m2, diaInicio), -1);
   return { ini, fim, n: difDias(ini, fim) + 1 };
 }
+/** Ciclo de uma pessoa ("p1", "p2") ou do conjunto ("nos") com as exceções: `excecoes[quem]['aaaa-mm']` é a data em que começa, só daquela vez, o ciclo que pela regra começaria naquele mês.
+ *  O ciclo anterior termina na véspera, sem dia sobrando nem repetido. `reg` guarda o período pela regra. */
+export function cicloEm(cfg, quem, data) {
+  const dia = cfg.inicios[quem] || 1, ex = cfg.excecoes?.[quem] || {}, vizinho = (r, lado) => cicloDe(dia, lado > 0 ? somaDias(r.fim, 1) : somaDias(r.ini, -1));
+  const comeca = (r) => { const d = ex[r.ini.slice(0, 7)]; return d && dataValida(d) && Math.abs(difDias(r.ini, d)) <= MAX_DESVIO ? d : r.ini; };
+  const r0 = cicloDe(dia, data), r = data < comeca(r0) ? vizinho(r0, -1) : data >= comeca(vizinho(r0, 1)) ? vizinho(r0, 1) : r0;
+  const ini = comeca(r), fim = somaDias(comeca(vizinho(r, 1)), -1);
+  return { ini, fim, n: difDias(ini, fim) + 1, reg: r };
+}
+export const MAX_DESVIO = 13; // dias para antes ou depois; assim um ciclo nunca engole o vizinho
+/** O que é mensal conta uma vez em cada ciclo, mesmo no que foi esticado ou encurtado: vale o mês da regra, e a data se ajusta às pontas. O que tem data própria segue a data. */
+function noCicloDe(item, ciclo, diaPadrao, pagos) {
+  if (item.data || !ciclo.reg || (ciclo.reg.ini === ciclo.ini && ciclo.reg.fim === ciclo.fim)) return ocorrencias(item, ciclo.ini, ciclo.fim, diaPadrao, pagos);
+  return ocorrencias(item, ciclo.reg.ini, ciclo.reg.fim, diaPadrao, pagos).map((o) => ({ ...o, data: o.data < ciclo.ini ? ciclo.ini : o.data > ciclo.fim ? ciclo.fim : o.data }));
+}
 export function diasDoCiclo(c) { return Array.from({ length: c.n }, (_, i) => somaDias(c.ini, i)); }
 
 /** Lê valores digitados à brasileira: 1.234,56 · 1234,5 · R$ 80 · -15,00. Devolve centavos ou null. */
@@ -149,10 +164,10 @@ export function medias(dados, visao, ciclo, hoje) {
   if (cfg.inicio) {
     // historico: faturas antigas importadas por inteiro desde essa data; seus ciclos já entram completos na média.
     const antigo = (c) => cfg.historico && c.ini >= cfg.historico && c.fim < cfg.inicio;
-    let c = cicloDe(cfg.inicios[visao], cfg.historico && cfg.historico < cfg.inicio ? cfg.historico : cfg.inicio);
+    let c = cicloEm(cfg, visao, cfg.historico && cfg.historico < cfg.inicio ? cfg.historico : cfg.inicio);
     while (c.fim < ciclo.ini && c.fim < hoje && anteriores.length < 240) {
       if (antigo(c) || (c.fim >= cfg.inicio && diasDoCiclo(c).every(feito))) anteriores.push(c);
-      c = cicloDe(cfg.inicios[visao], somaDias(c.fim, 1));
+      c = cicloEm(cfg, visao, somaDias(c.fim, 1));
     }
   }
   // Médias da mesma categoria usam o mesmo divisor, para as partes (por local) somarem a média inteira.
@@ -195,7 +210,7 @@ export function rendas(dados, ciclo) {
   const outra = { p1: 'p2', p2: 'p1' }, desc = ehDesconto(dados);
   for (const [id, i] of Object.entries(dados.itens)) {
     if (i.x || !outra[i.dono] || !(i.k === 'receita' || desc(i) || (i.k === 'fixa' && i.transf))) continue;
-    const t = ocorrencias(i, ciclo.ini, ciclo.fim, cfg.inicios[i.dono] || 1, pagos[id]).reduce((a, o) => a + o.valor, 0);
+    const t = noCicloDe(i, ciclo, cfg.inicios[i.dono] || 1, pagos[id]).reduce((a, o) => a + o.valor, 0);
     if (i.k === 'receita') { v[i.dono] += t; if (t > 0) propria[i.dono] = true; } else if (desc(i)) { if (cfg.rendaBase !== 'bruta') v[i.dono] -= t; } else if (cfg.rendaRepasse) { v[i.dono] -= t; v[outra[i.dono]] += t; }
   }
   const p1 = Math.max(0, v.p1), p2 = Math.max(0, v.p2), falta = ['p1', 'p2'].filter((p) => !propria[p]);
@@ -205,10 +220,10 @@ export function rendas(dados, ciclo) {
 /** Despesas do casal num ciclo conjunto, por local: o que se prevê, o que já foi pago e o percentual de cada um.
  *  Percentuais são sempre os da pessoa 1; os da pessoa 2 são o que falta para 100. null = sem base para calcular. */
 export function resumoCasal(dados, { dataRef, hoje }) {
-  const cfg = config(dados), ciclo = cicloDe(cfg.inicios.nos, dataRef), { pagos, regs } = pagamentos(dados);
+  const cfg = config(dados), ciclo = cicloEm(cfg, 'nos', dataRef), { pagos, regs } = pagamentos(dados);
   const linhas = [];
   for (const [id, i] of Object.entries(dados.itens)) if (i.k === 'fixa' && !i.x && i.dono === 'casal' && !i.transf)
-    for (const o of ocorrencias(i, ciclo.ini, ciclo.fim, cfg.inicios.nos || 1, pagos[id])) linhas.push({ tipo: 'fixa', item: i, data: o.data, valor: o.valor, pago: o.real !== null, reg: regs[id]?.[o.chave] });
+    for (const o of noCicloDe(i, ciclo, cfg.inicios.nos || 1, pagos[id])) linhas.push({ tipo: 'fixa', item: i, data: o.data, valor: o.valor, pago: o.real !== null, reg: regs[id]?.[o.chave] });
   for (const g of vivos(dados, 'gasto')) if (g.dono === 'casal' && g.data >= ciclo.ini && g.data <= ciclo.fim) linhas.push({ tipo: 'gasto', item: g, data: g.data, valor: g.valor, pago: true, reg: g });
   linhas.sort((a, b) => (a.data < b.data ? -1 : a.data > b.data ? 1 : 0));
   for (const l of linhas) { l.local = cfg.locais[l.item.local] ? l.item.local : null; l.regra = regraP1(l.valor, l.item, cfg); l.efetivo = l.pago ? pagoPorP1(l.valor, l.reg) : null; }
@@ -244,7 +259,7 @@ export const semLocal = (dados) => Object.entries(dados.itens).filter(([, i]) =>
 /** Resultado completo de uma visão (p1, p2 ou nos) no ciclo que contém dataRef. */
 export function calcular(dados, { visao, dataRef, filtro = 'tudo', hoje }) {
   const cfg = config(dados);
-  const ciclo = cicloDe(cfg.inicios[visao], dataRef);
+  const ciclo = cicloEm(cfg, visao, dataRef);
   const parte = (v, item, reg) => parteDe(v, item, visao, cfg, reg);
   // Nas visões individuais, não aparece a despesa do casal que coube inteira ao outro.
   const minha = (o) => visao === 'nos' || o.item.dono !== 'casal' || o.parte !== 0 || o.valor === 0;
@@ -253,12 +268,12 @@ export function calcular(dados, { visao, dataRef, filtro = 'tudo', hoje }) {
   const { pagos, regs } = pagamentos(dados);
   const desc = ehDesconto(dados), parc = parcelas(dados, visao);
   const abre = (tipo) => Object.entries(dados.itens).filter(([, i]) => (tipo === 'desconto' ? desc(i) : tipo === 'fixa' ? parc.entra(i) : i.k === tipo) && !i.x && participa(i.dono)).flatMap(([id, i]) =>
-    ocorrencias(i, ciclo.ini, ciclo.fim, padrao(i.dono), pagos[id]).map((o) => { const reg = regs[id]?.[o.chave]; return { ...o, item: i, reg, parte: parte(o.valor, i, reg) }; }).filter(minha));
+    noCicloDe(i, ciclo, padrao(i.dono), pagos[id]).map((o) => { const reg = regs[id]?.[o.chave]; return { ...o, item: i, reg, parte: parte(o.valor, i, reg) }; }).filter(minha));
   const soma = (l) => l.reduce((t, o) => t + o.parte, 0);
 
   // Dinheiro que passa de um para o outro: despesa de quem paga, receita de quem recebe, nada no conjunto.
   const recebidas = visao === 'nos' ? [] : Object.entries(dados.itens).filter(([, i]) => i.k === 'fixa' && !i.x && i.transf && i.dono !== visao && i.dono !== 'casal')
-    .flatMap(([id, i]) => ocorrencias(i, ciclo.ini, ciclo.fim, padrao(i.dono), pagos[id]).map((o) => ({ ...o, item: i, parte: o.valor })));
+    .flatMap(([id, i]) => noCicloDe(i, ciclo, padrao(i.dono), pagos[id]).map((o) => ({ ...o, item: i, parte: o.valor })));
   const receitas = [...abre('receita'), ...recebidas], descontos = abre('desconto'), fixas = abre('fixa').map(parc.mostra).filter((f) => f && !(visao === 'nos' && f.item.transf));
   const gastos = vivos(dados, 'gasto').filter((g) => participa(donoNaConta(g)) && g.data >= ciclo.ini && g.data <= ciclo.fim)
     .map((g) => { const dono = donoNaConta(g); return { item: g, reg: g, dono, data: g.data, valor: g.valor, parte: parte(g.valor, dono === g.dono ? g : { ...g, dono }, g) }; }).filter(minha);
@@ -280,7 +295,7 @@ export function calcular(dados, { visao, dataRef, filtro = 'tudo', hoje }) {
   const dias = diasDoCiclo(ciclo);
   const abertos = dias.filter((d) => !feito(d));
   const realF = soma(gastosF);
-  const mediaDia = mediaF / ciclo.n;
+  const mediaDia = mediaF / ciclo.reg.n; // média mensal por dia de um mês comum: ciclo esticado prevê mais dias de gasto
   // Dia aberto com gasto parcial (hoje, por exemplo): vale o limite calculado antes dele.
   // Dias ainda vazios repartem o que restar depois desses gastos.
   const parciais = abertos.filter((d) => porDia.get(d));
