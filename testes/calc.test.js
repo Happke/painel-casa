@@ -246,8 +246,13 @@ test('ciclo com início excepcional: vizinhos se encaixam e o que é mensal cont
 test('regra que corrige a categoria: pega também as classificadas à mão, sem mudar de quem é', () => {
   const r = { k: 'regra', nomes: ['lava tudo'], para: 'casal|l2', cat: 'Moradia', fixaCat: true, corrige: true }, g = (x) => ({ k: 'gasto', cartao: true, portador: 'p2', valor: 1000, data: '2026-12-01', desc: 'LAVA TUDO 02', cat: 'Transporte', dono: 'aberto', u: 5, ...x });
   const itens = { a: g(), b: g({ dono: 'p1', man: true, cat: 'Outros' }), c: g({ cat: 'Moradia' }), d: g({ desc: 'LAVA JATO' }), e: g({ x: true }) };
-  assert.deepEqual(C.corrigidas(itens, [r]).map((x) => [x.id, x.cat, x.g.dono]), [['a', 'Moradia', 'aberto'], ['b', 'Moradia', 'p1']]);
+  assert.deepEqual(C.corrigidas(itens, [r]).map((x) => [x.id, x.novo.cat, x.g.dono]), [['a', 'Moradia', 'aberto'], ['b', 'Moradia', 'p1']]);
   assert.deepEqual(C.corrigidas(itens, [{ ...r, corrige: undefined }]), []);
   assert.equal(C.sugestaoDe(itens.a, [r]), 'casal|l2');
   assert.deepEqual(C.recomeco({ itens: { ...itens, r } }, { ate: 9 }).compras.map((x) => [x.id, x.depois.cat]), [['b', 'Outros']]);
+});
+test('regra que define de quem é: vale para as já lançadas e respeita local e partes', () => {
+  const r = { k: 'regra', nomes: ['filmes ja'], para: 'casal|', define: true }, g = (x) => ({ k: 'gasto', cartao: true, portador: 'p1', valor: 690, data: '2026-12-01', desc: 'FILMES JA', cat: 'Lazer', dono: 'aberto', ...x });
+  const itens = { a: g(), b: g({ dono: 'p1', man: true, quem: 'p2' }), c: g({ dono: 'casal', local: 'l2' }), d: g({ dono: 'p2', parte: 'z' }), e: g({ desc: 'FILMES' }) };
+  assert.deepEqual(C.corrigidas(itens, [r]).map((x) => [x.id, x.novo.dono, x.novo.local, x.novo.quem, x.novo.cat]), [['a', 'casal', null, 'p1', undefined], ['b', 'casal', null, 'p2', undefined]]);
 });
