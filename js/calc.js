@@ -225,7 +225,7 @@ export function resumoCasal(dados, { dataRef, hoje }) {
   const cfg = config(dados), ciclo = cicloEm(cfg, 'nos', dataRef), { pagos, regs } = pagamentos(dados);
   const linhas = [];
   for (const [id, i] of Object.entries(dados.itens)) if (i.k === 'fixa' && !i.x && i.dono === 'casal' && !i.transf)
-    for (const o of noCicloDe(i, ciclo, cfg.inicios.nos || 1, pagos[id])) linhas.push({ tipo: 'fixa', item: i, data: o.data, valor: o.valor, pago: o.real !== null, reg: regs[id]?.[o.chave] });
+    for (const o of noCicloDe(i, ciclo, cfg.inicios.nos || 1, pagos[id])) linhas.push({ tipo: 'fixa', item: i, chave: o.chave, data: o.data, valor: o.valor, pago: o.real !== null, reg: regs[id]?.[o.chave] });
   for (const g of vivos(dados, 'gasto')) if (g.dono === 'casal' && g.data >= ciclo.ini && g.data <= ciclo.fim) linhas.push({ tipo: 'gasto', item: g, data: g.data, valor: g.valor, pago: true, reg: g });
   linhas.sort((a, b) => (a.data < b.data ? -1 : a.data > b.data ? 1 : 0));
   for (const l of linhas) { l.local = cfg.locais[l.item.local] ? l.item.local : null; l.regra = regraP1(l.valor, l.item, cfg); l.efetivo = l.pago ? pagoPorP1(l.valor, l.reg) : null; }

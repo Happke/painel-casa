@@ -1,8 +1,8 @@
-import * as C from './calc.js?v=28';
-import * as K from './cofre.js?v=28';
-import * as R from './reserva.js?v=28';
-import { origem, lerNuvem, gravarNuvem, codigoDe, linkPessoal } from './nuvem.js?v=28';
-import { interpretar, sugerirCategoria, textoDoArquivo } from './leitura.js?v=28';
+import * as C from './calc.js?v=29';
+import * as K from './cofre.js?v=29';
+import * as R from './reserva.js?v=29';
+import { origem, lerNuvem, gravarNuvem, codigoDe, linkPessoal } from './nuvem.js?v=29';
+import { interpretar, sugerirCategoria, textoDoArquivo } from './leitura.js?v=29';
 
 const { reais, lerValor, lista } = C;
 const TRANCA_MIN = 15;
@@ -600,6 +600,9 @@ function textoDiferenca(g) {
 }
 const avisoReceita = (rc) => h('p', { class: 'peq' }, `Pela receita: pendente. Falta cadastrar a receita de ${rc.falta.map(nomeDono).join(' e de ') || 'cada um'} neste ciclo.${rc.falta.length ? ' O repasse entre vocês, sozinho, não conta.' : ''}`);
 const baseReceita = (cfg) => `Receita ${cfg.rendaBase === 'bruta' ? 'bruta' : 'líquida, depois dos descontos em folha'}. O repasse de um para o outro ${cfg.rendaRepasse ? 'sai da receita de quem paga e entra na de quem recebe' : 'não entra na conta'}. Muda-se em Ajustes.`;
+/** Despesas do casal já pagas sem anotação de quem pagou: cada uma com nome, abrindo direto no lugar de anotar. */
+const listaSemQuem = (r) => r.linhas.filter((l) => l.pago && l.efetivo === null).map((l) => h('button', { class: 'item', onclick: () => (l.tipo === 'gasto' ? formGasto(comId(l.item)) : formReal('fixa', comId(l.item), { item: l.item, data: l.data, chave: l.chave, real: l.valor, reg: l.reg })) },
+  h('span', {}, l.item.desc, h('small', {}, `${curta(l.data)} · Toque para anotar quem pagou`)), h('span', { class: 'num' }, reais(l.valor))));
 function folhaCasal() {
   const faltam = C.semLocal(S.dados).length, r = resumo();
   return h('section', { class: 'folha' }, h('h2', {}, 'Despesas do casal por local'), h('p', { class: 'peq leve' }, `Ciclo conjunto: ${curta(r.ciclo.ini)} a ${curta(r.ciclo.fim)}.`),
@@ -607,7 +610,7 @@ function folhaCasal() {
     temLocais() && [NOMES_GRUPO().filter(([l]) => r.grupos[l].previsto || r.grupos[l].pago).map(([l, n]) => { const g = r.grupos[l]; return h('div', { class: 'local' }, h('div', { class: 'grupo' }, h('span', {}, n), h('span', { class: 'num' }, reais(g.previsto))), faixa(g.pctPrevisto, 'Pela regra'), faixa(g.pctEfetivo, `Pago de fato (${reais(g.base)})`)); }),
       h('div', { class: 'local' }, h('div', { class: 'grupo' }, h('span', {}, 'Total do casal'), h('span', { class: 'num' }, reais(r.total.previsto))), faixa(r.total.pctPrevisto, 'Pela regra dos locais'), r.receita.pct !== null && faixa(r.receita.pct, 'Pela receita de cada um'), faixa(r.total.pctEfetivo, `Pago de fato (${reais(r.total.base)})`)),
       h('p', { class: 'peq' }, textoDiferenca(r.total)), r.receita.pct === null && avisoReceita(r.receita),
-      r.total.qtdSemQuem > 0 && h('p', { class: 'peq erro' }, `Falta anotar quem pagou em ${semQuem(r.total)}.`),
+      r.total.qtdSemQuem > 0 && h('p', { class: 'peq erro' }, `Falta anotar quem pagou em ${semQuem(r.total)}:`), listaSemQuem(r),
       h('p', { class: 'peq leve' }, 'O valor de cada local é a previsão do ciclo: contas fixas mais a média das variáveis.'),
       h('button', { onclick: () => { T.visao = 'nos'; vaiPara('relatorio'); } }, 'Ver relatório do casal')]);
 }
@@ -621,7 +624,7 @@ function telaRelatorio() {
   const tabela = (cab, corpo) => h('div', { class: 'rola' }, h('table', {}, h('thead', {}, h('tr', {}, cab.map((t) => h('th', { scope: 'col' }, t)))), h('tbody', {}, corpo.map((l) => h('tr', {}, l.map((t) => h('td', {}, [t].flat().map((x) => (typeof x === 'string' ? x.replace(/R\$ /g, 'R$\u00a0') : x)))))))));
   return [h('p', { class: 'so-tela' }, h('button', { onclick: () => vaiPara('painel') }, '‹ Voltar ao painel'), ' ', h('button', { onclick: () => print() }, 'Imprimir ou salvar em PDF')),
     h('section', { class: 'folha' }, h('h2', {}, `Quanto coube a cada um, de ${curta(r.ciclo.ini)} a ${curta(r.ciclo.fim)}`), tabela(['Local', 'Previsto, pela regra', 'Pago de fato'], [...NOMES_GRUPO().map(([l, n]) => [n, r.grupos[l]]).filter(([, g]) => g.previsto || g.pago), ['Total', r.total]].map(([n, g]) => [n, sob(reais(g.previsto), pct(g.pctPrevisto)), sob(reais(g.base), pct(g.pctEfetivo))])),
-      h('p', { class: 'peq' }, textoDiferenca(r.total)), r.total.qtdSemQuem > 0 && h('p', { class: 'peq erro' }, `O pago de fato não inclui ${semQuem(r.total)} sem anotação de quem pagou.`)),
+      h('p', { class: 'peq' }, textoDiferenca(r.total)), r.total.qtdSemQuem > 0 && h('p', { class: 'peq erro' }, `O pago de fato não inclui ${semQuem(r.total)} sem anotação de quem pagou:`), listaSemQuem(r)),
     h('section', { class: 'folha' }, h('h2', {}, 'Estimado pela receita e real'), pp ? [tabela(['', cfg.nomes.p1, cfg.nomes.p2], [comp('Receita no ciclo', (x) => reais(x.renda)), comp('Parte na soma das receitas', (_, q) => prop(q)), comp('Caberia do previsto no ciclo', (x) => reais(x.previsto)), comp('Caberia do que já foi pago', (x) => reais(x.caberia)), comp('Pagou de fato', (x) => reais(x.pagou)), comp('Diferença', (x) => dif(x.diferenca)), comp('Da própria receita, destinaria (previsto)', (x) => prop(x.destinaria)), comp('Da própria receita, já destinou', (x) => prop(x.destinou))]), r.total.qtdSemQuem > 0 && h('p', { class: 'peq erro' }, `Fora da comparação: ${semQuem(r.total)} sem anotação de quem pagou.`)] : avisoReceita(rc), h('p', { class: 'peq leve' }, baseReceita(cfg))),
     NOMES_GRUPO().map(([l, n]) => [n, r.linhas.filter((x) => (x.local || 'nenhum') === l)]).filter(([, x]) => x.length).map(([n, x]) => h('section', { class: 'folha' }, h('h2', {}, n), tabela(['Despesa', 'Valor', 'Cabe a', 'Pagou'], x.map((i) => [sob(i.item.desc, curta(i.data)), reais(i.valor), nome(i.regra, i.valor), !i.pago ? 'a pagar' : i.efetivo === null ? 'sem anotação' : nome(i.efetivo, i.valor)])))),
     (r.peloOutro.p1 !== 0 || r.peloOutro.p2 !== 0) && h('section', { class: 'folha' }, h('h2', {}, 'Despesas individuais que o outro pagou'), r.peloOutro.p1 !== 0 && h('p', {}, `${cfg.nomes.p1} pagou ${reais(r.peloOutro.p1)} de despesas individuais de ${cfg.nomes.p2}.`), r.peloOutro.p2 !== 0 && h('p', {}, `${cfg.nomes.p2} pagou ${reais(r.peloOutro.p2)} de despesas individuais de ${cfg.nomes.p1}.`), h('p', { class: 'peq leve' }, 'Não entram na divisão das despesas do casal.')),
