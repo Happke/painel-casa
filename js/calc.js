@@ -43,23 +43,38 @@ export const reais = (c) => fmt.format((c || 0) / 100).replace(/\u00a0/g, ' ');
 
 const vivos = (dados, tipo) => Object.values(dados.itens).filter((i) => i.k === tipo && !i.x);
 export const lista = vivos;
-export const config = (dados) => ({ inicios: { p1: 1, p2: 1, nos: 1 }, nomes: { p1: 'Pessoa 1', p2: 'Pessoa 2' }, divisaoP1: 100, tolerancia: 5, inicio: null, ...(dados.itens.config || {}) });
+export const config = (dados) => ({ inicios: { p1: 1, p2: 1, nos: 1 }, nomes: { p1: 'Pessoa 1', p2: 'Pessoa 2' }, divisaoP1: 100, tolerancia: 5, inicio: null, rendaBase: 'liquida', rendaRepasse: true, ...(dados.itens.config || {}), locais: locaisDe(dados) });
+/** Os dois locais das despesas do casal. A regra geral: as do primeiro cabem à pessoa 1; as do segundo, à pessoa 2. */
+const locaisDe = (dados) => { const l = dados.itens.config?.locais || {}; return { l1: { nome: 'Local 1', p1: 100, ...l.l1 }, l2: { nome: 'Local 2', p1: 0, ...l.l2 } }; };
+export const LOCAIS = ['l1', 'l2'];
 
-/** Parte de um valor que cabe à visão escolhida. As duas partes do casal sempre somam o valor inteiro. */
-export function parteDe(valor, dono, visao, divisaoP1) {
-  if (visao === 'nos') return valor;
-  if (dono === visao) return valor;
-  if (dono !== 'casal') return 0;
-  const p1 = Math.round((valor * divisaoP1) / 100);
+/** Percentual de uma despesa do casal que cabe à pessoa 1: exceção da própria despesa, senão a regra do local. */
+export const pctRegra = (item, cfg) => item.suporta ?? cfg.locais[item.local]?.p1 ?? cfg.divisaoP1;
+export const regraP1 = (valor, item, cfg) => Math.round((valor * pctRegra(item, cfg)) / 100);
+/** Quanto a pessoa 1 pagou de fato, ou null se ainda não se anotou quem pagou. */
+export function pagoPorP1(valor, reg) {
+  if (reg?.quem === 'p1') return valor;
+  if (reg?.quem === 'p2') return 0;
+  if (reg?.quem !== 'dois' || !Number.isSafeInteger(reg.vp1)) return null;
+  return valor >= 0 ? Math.min(Math.max(reg.vp1, 0), valor) : Math.max(Math.min(reg.vp1, 0), valor);
+}
+
+/** Parte de um valor que cabe à visão escolhida. Nas despesas do casal vale quem pagou de fato (reg);
+ *  enquanto isso não foi anotado, vale a regra. As duas partes sempre somam o valor inteiro. */
+export function parteDe(valor, item, visao, cfg, reg) {
+  if (visao === 'nos' || item.dono === visao) return valor;
+  if (item.dono !== 'casal') return 0;
+  const p1 = pagoPorP1(valor, reg) ?? regraP1(valor, item, cfg);
   return visao === 'p1' ? p1 : valor - p1;
 }
 
 /** Datas em que uma conta mensal (ou única) cai no intervalo. No máximo uma por mês do calendário. */
 export function ocorrencias(item, ini, fim, diaPadrao, pagos = {}) {
-  if (item.status && item.status !== 'ativa') return [];
+  const parada = item.status && item.status !== 'ativa'; // parada: só ficam os meses que já foram pagos
   const vale = (d) => d >= ini && d <= fim && (!item.de || d >= item.de) && (!item.ate || d <= item.ate);
   const monta = (d) => { const chave = d.slice(0, 7); const real = pagos[chave]; return { data: d, chave, real: real ?? null, valor: real ?? item.valor }; };
-  if (item.data) return vale(item.data) ? [monta(item.data)] : [];
+  const fica = (l) => (parada ? l.filter((o) => o.real !== null) : l);
+  if (item.data) return fica(vale(item.data) ? [monta(item.data)] : []);
   const dia = item.dia || diaPadrao;
   const saida = [];
   let ano = +ini.slice(0, 4), mes = +ini.slice(5, 7);
@@ -69,7 +84,7 @@ export function ocorrencias(item, ini, fim, diaPadrao, pagos = {}) {
     if (vale(d)) saida.push(monta(d));
     [ano, mes] = mesSeguinte(ano, mes);
   }
-  return saida;
+  return fica(saida);
 }
 
 const passaFiltro = (dono, filtro) => filtro === 'tudo' || (filtro === 'casal' ? dono === 'casal' : dono !== 'casal');
@@ -106,16 +121,25 @@ export function medias(dados, visao, ciclo, hoje) {
       c = cicloDe(cfg.inicios[visao], somaDias(c.fim, 1));
     }
   }
-  const mapa = new Map();
-  const pega = (cat, dono) => {
-    const ch = `${dono}|${cat}`;
-    if (!mapa.has(ch)) mapa.set(ch, { cat, dono, base: 0, meses: 0, real: 0 });
+  // Médias da mesma categoria usam o mesmo divisor, para as partes (por local) somarem a média inteira.
+  // A média com data de início (de) tem conta própria: só entram os ciclos dessa data em diante.
+  const mapa = new Map(), mesesCat = new Map();
+  const pega = (i) => {
+    const { cat, dono } = i, local = (dono === 'casal' && i.local) || null, suporta = (dono === 'casal' ? i.suporta : null) ?? null, ch = JSON.stringify([dono, cat, local, suporta]);
+    if (!mapa.has(ch)) mapa.set(ch, { cat, dono, local, suporta, base: 0, real: 0, meses: 0, temBase: false, de: null });
     return mapa.get(ch);
   };
-  for (const m of vivos(dados, 'media')) { const e = pega(m.cat, m.dono); e.base += m.valor; e.meses = Math.max(e.meses, m.meses || 1); }
-  for (const g of gastos) if (anteriores.some((c) => g.data >= c.ini && g.data <= c.fim)) pega(g.cat, g.dono).real += g.valor;
-  const n = anteriores.length;
-  return [...mapa.values()].map((e) => ({ cat: e.cat, dono: e.dono, ciclosReais: n, media: Math.round((e.base * e.meses + e.real) / Math.max(1, e.meses + n)) }));
+  for (const m of vivos(dados, 'media')) {
+    if (m.de && m.de > ciclo.fim) continue;
+    const e = pega(m);
+    e.de = !e.temBase ? m.de || null : e.de && m.de ? (m.de < e.de ? m.de : e.de) : null;
+    e.temBase = true; e.base += m.valor; e.meses = Math.max(e.meses, m.meses || 1);
+  }
+  const grupo = (e) => `${e.dono}|${e.cat}`;
+  for (const e of mapa.values()) if (!e.de) mesesCat.set(grupo(e), Math.max(mesesCat.get(grupo(e)) || 0, e.meses));
+  const contam = (e) => (e.de ? anteriores.filter((c) => c.fim >= e.de) : anteriores);
+  for (const g of gastos) if (anteriores.some((c) => g.data >= c.ini && g.data <= c.fim)) { const e = pega(g); if (contam(e).some((c) => g.data >= c.ini && g.data <= c.fim)) e.real += g.valor; }
+  return [...mapa.values()].map((e) => { const n = contam(e).length, meses = e.de ? e.meses : mesesCat.get(grupo(e)) || 0; return { cat: e.cat, dono: e.dono, local: e.local, suporta: e.suporta, ciclosReais: n, media: Math.round((e.base * meses + e.real) / Math.max(1, meses + n)) }; });
 }
 
 export function cor(gasto, limite, tolerancia) {
@@ -124,17 +148,71 @@ export function cor(gasto, limite, tolerancia) {
   return gasto > limite + folga ? 'vermelho' : gasto < limite - folga ? 'verde' : 'amarelo';
 }
 
+function pagamentos(dados) {
+  const pagos = {}, regs = {};
+  for (const p of vivos(dados, 'pago')) { (pagos[p.conta] ||= {})[p.mes] = p.valor; (regs[p.conta] ||= {})[p.mes] = p; }
+  return { pagos, regs };
+}
+
+/** Receita de cada um num período, para dividir as despesas comuns na mesma proporção.
+ *  Só há proporção quando os dois têm receita própria cadastrada: o repasse de um para o outro, sozinho, não basta. */
+export function rendas(dados, ciclo) {
+  const cfg = config(dados), { pagos } = pagamentos(dados), v = { p1: 0, p2: 0 }, propria = { p1: false, p2: false };
+  const outra = { p1: 'p2', p2: 'p1' };
+  for (const [id, i] of Object.entries(dados.itens)) {
+    if (i.x || !outra[i.dono] || !(i.k === 'receita' || i.k === 'desconto' || (i.k === 'fixa' && i.transf))) continue;
+    const t = ocorrencias(i, ciclo.ini, ciclo.fim, cfg.inicios[i.dono] || 1, pagos[id]).reduce((a, o) => a + o.valor, 0);
+    if (i.k === 'receita') { v[i.dono] += t; if (t > 0) propria[i.dono] = true; } else if (i.k === 'desconto') { if (cfg.rendaBase !== 'bruta') v[i.dono] -= t; } else if (cfg.rendaRepasse) { v[i.dono] -= t; v[outra[i.dono]] += t; }
+  }
+  const p1 = Math.max(0, v.p1), p2 = Math.max(0, v.p2), falta = ['p1', 'p2'].filter((p) => !propria[p]);
+  return { p1, p2, falta, fracao: falta.length || p1 + p2 === 0 ? null : p1 / (p1 + p2) };
+}
+
+/** Despesas do casal num ciclo conjunto, por local: o que se prevê, o que já foi pago e o percentual de cada um.
+ *  Percentuais são sempre os da pessoa 1; os da pessoa 2 são o que falta para 100. null = sem base para calcular. */
+export function resumoCasal(dados, { dataRef, hoje }) {
+  const cfg = config(dados), ciclo = cicloDe(cfg.inicios.nos, dataRef), { pagos, regs } = pagamentos(dados);
+  const linhas = [];
+  for (const [id, i] of Object.entries(dados.itens)) if (i.k === 'fixa' && !i.x && i.dono === 'casal' && !i.transf)
+    for (const o of ocorrencias(i, ciclo.ini, ciclo.fim, cfg.inicios.nos || 1, pagos[id])) linhas.push({ tipo: 'fixa', item: i, data: o.data, valor: o.valor, pago: o.real !== null, reg: regs[id]?.[o.chave] });
+  for (const g of vivos(dados, 'gasto')) if (g.dono === 'casal' && g.data >= ciclo.ini && g.data <= ciclo.fim) linhas.push({ tipo: 'gasto', item: g, data: g.data, valor: g.valor, pago: true, reg: g });
+  linhas.sort((a, b) => (a.data < b.data ? -1 : a.data > b.data ? 1 : 0));
+  for (const l of linhas) { l.local = cfg.locais[l.item.local] ? l.item.local : null; l.regra = regraP1(l.valor, l.item, cfg); l.efetivo = l.pago ? pagoPorP1(l.valor, l.reg) : null; }
+  const zero = () => ({ previsto: 0, previstoP1: 0, pago: 0, semQuem: 0, qtdSemQuem: 0, base: 0, baseRegraP1: 0, efetivoP1: 0 });
+  const grupos = { l1: zero(), l2: zero(), nenhum: zero() }, total = zero();
+  const poe = (local, d) => { for (const g of [grupos[local || 'nenhum'], total]) for (const [c, v] of Object.entries(d)) g[c] += v; };
+  for (const l of linhas) {
+    if (l.tipo === 'fixa') poe(l.local, { previsto: l.item.valor, previstoP1: regraP1(l.item.valor, l.item, cfg) });
+    if (l.pago) poe(l.local, l.efetivo === null ? { pago: l.valor, semQuem: l.valor, qtdSemQuem: 1 } : { pago: l.valor, base: l.valor, baseRegraP1: l.regra, efetivoP1: l.efetivo });
+  }
+  for (const m of medias(dados, 'nos', ciclo, hoje)) if (m.dono === 'casal') poe(cfg.locais[m.local] ? m.local : null, { previsto: m.media, previstoP1: regraP1(m.media, m, cfg) });
+  const pct = (parte, todo) => (todo > 0 && parte >= 0 && parte <= todo ? Math.round((parte / todo) * 1000) / 10 : null);
+  for (const g of [...Object.values(grupos), total]) Object.assign(g, { pctPrevisto: pct(g.previstoP1, g.previsto), pctEfetivo: pct(g.efetivoP1, g.base), pctRegraPago: pct(g.baseRegraP1, g.base), diferenca: g.efetivoP1 - g.baseRegraP1 });
+  const rd = rendas(dados, ciclo), cabe = (v) => Math.round(v * rd.fracao), razao = (v, renda) => (renda > 0 ? Math.round((v / renda) * 1000) / 10 : null);
+  // Pela receita: quanto caberia do previsto e do que já foi pago, e que parte da própria receita cada um destinou.
+  const receita = { ...rd, pct: rd.fracao === null ? null : Math.round(rd.fracao * 1000) / 10 };
+  if (rd.fracao !== null) {
+    const pv = cabe(total.previsto), pg = cabe(total.base), ef = total.efetivoP1;
+    receita.pessoas = { p1: { renda: rd.p1, previsto: pv, caberia: pg, pagou: ef, diferenca: ef - pg, destinou: razao(ef, rd.p1), destinaria: razao(pv, rd.p1) },
+      p2: { renda: rd.p2, previsto: total.previsto - pv, caberia: total.base - pg, pagou: total.base - ef, diferenca: pg - ef, destinou: razao(total.base - ef, rd.p2), destinaria: razao(total.previsto - pv, rd.p2) } };
+  }
+  return { cfg, ciclo, linhas, grupos, total, receita };
+}
+/** Despesas do casal (contas, médias e gastos) que ainda não têm local. Contas suspensas ou quitadas ficam de fora. */
+export const semLocal = (dados) => Object.entries(dados.itens).filter(([, i]) => !i.x && i.dono === 'casal' && ['fixa', 'media', 'gasto'].includes(i.k) && !LOCAIS.includes(i.local) && (!i.status || i.status === 'ativa')).map(([id, i]) => ({ ...i, id }));
+
 /** Resultado completo de uma visão (p1, p2 ou nos) no ciclo que contém dataRef. */
 export function calcular(dados, { visao, dataRef, filtro = 'tudo', hoje }) {
   const cfg = config(dados);
   const ciclo = cicloDe(cfg.inicios[visao], dataRef);
-  const parte = (v, dono) => parteDe(v, dono, visao, cfg.divisaoP1);
+  const parte = (v, item, reg) => parteDe(v, item, visao, cfg, reg);
+  // Nas visões individuais, não aparece a despesa do casal que coube inteira ao outro.
+  const minha = (o) => visao === 'nos' || o.item.dono !== 'casal' || o.parte !== 0 || o.valor === 0;
   const participa = (dono) => visao === 'nos' || dono === visao || dono === 'casal';
   const padrao = (dono) => cfg.inicios[dono === 'casal' ? 'nos' : dono] || 1;
-  const pagos = {};
-  for (const p of vivos(dados, 'pago')) (pagos[p.conta] ||= {})[p.mes] = p.valor;
+  const { pagos, regs } = pagamentos(dados);
   const abre = (tipo) => Object.entries(dados.itens).filter(([, i]) => i.k === tipo && !i.x && participa(i.dono)).flatMap(([id, i]) =>
-    ocorrencias(i, ciclo.ini, ciclo.fim, padrao(i.dono), pagos[id]).map((o) => ({ ...o, item: i, parte: parte(o.valor, i.dono) })));
+    ocorrencias(i, ciclo.ini, ciclo.fim, padrao(i.dono), pagos[id]).map((o) => { const reg = regs[id]?.[o.chave]; return { ...o, item: i, reg, parte: parte(o.valor, i, reg) }; }).filter(minha));
   const soma = (l) => l.reduce((t, o) => t + o.parte, 0);
 
   // Dinheiro que passa de um para o outro: despesa de quem paga, receita de quem recebe, nada no conjunto.
@@ -142,12 +220,12 @@ export function calcular(dados, { visao, dataRef, filtro = 'tudo', hoje }) {
     .flatMap(([id, i]) => ocorrencias(i, ciclo.ini, ciclo.fim, padrao(i.dono), pagos[id]).map((o) => ({ ...o, item: i, parte: o.valor })));
   const receitas = [...abre('receita'), ...recebidas], descontos = abre('desconto'), fixas = abre('fixa').filter((f) => !(visao === 'nos' && f.item.transf));
   const gastos = vivos(dados, 'gasto').filter((g) => participa(g.dono) && g.data >= ciclo.ini && g.data <= ciclo.fim)
-    .map((g) => ({ item: g, data: g.data, parte: parte(g.valor, g.dono) }));
+    .map((g) => ({ item: g, reg: g, data: g.data, valor: g.valor, parte: parte(g.valor, g, g) })).filter(minha);
   const totReceita = soma(receitas), totDescontos = soma(descontos), totFixas = soma(fixas);
   const liquido = totReceita - totDescontos;
   const disponivel = liquido - totFixas; // o que sobra para os gastos variáveis
 
-  const meds = medias(dados, visao, ciclo, hoje).filter((m) => participa(m.dono)).map((m) => ({ ...m, media: parte(m.media, m.dono) }));
+  const meds = medias(dados, visao, ciclo, hoje).filter((m) => participa(m.dono)).map((m) => ({ ...m, media: parte(m.media, m) }));
   const mediaTotal = meds.reduce((t, m) => t + m.media, 0);
   const medsF = meds.filter((m) => passaFiltro(m.dono, filtro));
   const mediaF = medsF.reduce((t, m) => t + m.media, 0);

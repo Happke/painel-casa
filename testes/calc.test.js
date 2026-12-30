@@ -22,7 +22,7 @@ test('contas mensais: dia curto, suspensa, valor real do mês e data única', ()
   assert.equal(C.ocorrencias({ valor: 1, data: '2027-01-02' }, '2026-12-21', '2027-01-20', 1).length, 1);
   for (let d = 1; d <= 28; d++) assert.equal(C.ocorrencias({ valor: 1, dia: d }, '2026-12-21', '2027-01-20', 1).length, 1);
 });
-test('partes do casal somam o total', () => { for (const v of [1, 3, 999, -7]) for (const p of [0, 33, 50, 100]) assert.equal(C.parteDe(v, 'casal', 'p1', p) + C.parteDe(v, 'casal', 'p2', p), v); });
+test('partes do casal somam o total', () => { for (const v of [1, 3, 999, -7]) for (const p of [0, 33, 50, 100]) assert.equal(C.parteDe(v, { dono: 'casal' }, 'p1', { divisaoP1: p, locais: {} }) + C.parteDe(v, { dono: 'casal' }, 'p2', { divisaoP1: p, locais: {} }), v); });
 test('limite recalcula com o que foi gasto', () => {
   const d = base({ r: rec(310000), g1: g('2026-12-21', 10000), g2: g('2026-12-22', 40000) });
   const R = C.calcular(d, { visao: 'p1', dataRef: '2026-12-22', hoje: '2026-12-23' });
@@ -78,4 +78,62 @@ test('pagamentos de meses diferentes são registros separados', () => {
 test('repasse entre os dois: despesa de um, receita do outro, nada no conjunto', () => {
   const d = base({ r: rec(100000), t: { k: 'fixa', u: 1, dono: 'p1', valor: 4000, dia: 21, transf: true } }), v = (visao) => C.calcular(d, { visao, dataRef: '2026-12-22', hoje: '2026-12-22' }).totais;
   assert.equal(v('p1').disponivel, 96000); assert.equal(v('p2').disponivel, 4000); assert.equal(v('nos').disponivel, 100000);
+});
+
+const comLocais = { locais: { l1: { nome: 'Cidade A', p1: 100 }, l2: { nome: 'Cidade B', p1: 0 } } };
+const op = (visao) => ({ visao, dataRef: '2026-12-22', hoje: '2026-12-25' });
+test('local define quem arca; quem pagou de fato prevalece; exceção vale sobre o local', () => {
+  const it = { a: { ...g('2026-12-22', 10000, 'casal'), local: 'l1' }, b: { ...g('2026-12-22', 6000, 'casal'), local: 'l2' }, c: { ...g('2026-12-22', 1000, 'casal'), local: 'l1', quem: 'p2' }, d: { ...g('2026-12-22', 300, 'casal'), local: 'l2', suporta: 50 }, e: { ...g('2026-12-22', 900, 'casal'), local: 'l2', quem: 'dois', vp1: 200 } };
+  const d = base(it, { ...comLocais, inicios: { p1: 21, p2: 21, nos: 21 } }), real = (v) => C.calcular(d, op(v)).totais.real;
+  assert.equal(real('p1'), 10000 + 150 + 200); assert.equal(real('p2'), 6000 + 1000 + 150 + 700); assert.equal(real('nos'), 18200);
+  const r = C.resumoCasal(d, op('nos'));
+  assert.equal(r.total.pago, 18200); assert.equal(r.total.semQuem, 16300); assert.equal(r.total.base, 1900); assert.equal(r.total.efetivoP1, 200); assert.equal(r.total.pctEfetivo, 10.5); assert.equal(r.total.diferenca, 200 - 1000);
+  assert.equal(r.grupos.l1.pctEfetivo, 0); assert.equal(r.grupos.nenhum.pago, 0);
+});
+test('conta fixa: quem pagou muda de um mês para o outro', () => {
+  const d = base({ c: { k: 'fixa', u: 1, dono: 'casal', valor: 1000, dia: 5, local: 'l1' }, p: { k: 'pago', u: 1, conta: 'c', mes: '2027-01', valor: 1100, quem: 'p2' }, q: { k: 'pago', u: 1, conta: 'c', mes: '2027-02', valor: 1000, quem: 'p1' } }, comLocais);
+  const e = (ref) => C.resumoCasal(d, { visao: 'nos', dataRef: ref, hoje: '2027-04-01' }).total;
+  assert.equal(e('2026-12-22').pctEfetivo, 0); assert.equal(e('2027-01-25').pctEfetivo, 100); assert.equal(e('2027-02-25').pctEfetivo, null); assert.equal(e('2027-02-25').pctPrevisto, 100);
+  assert.equal(C.calcular(d, op('p1')).totais.fixas, 0); assert.equal(C.calcular(d, op('nos')).totais.fixas, 1100);
+});
+test('dados antigos, sem local, dão o mesmo resultado de antes', () => {
+  const d = base({ a: g('2026-12-22', 1000, 'casal') }, { divisaoP1: 100 });
+  assert.equal(C.calcular(d, op('p1')).totais.real, 1000); assert.equal(C.semLocal(d).length, 1); assert.equal(C.resumoCasal(d, op('nos')).grupos.nenhum.semQuem, 1000);
+});
+test('média por local soma a média inteira da categoria', () => {
+  const it = { m: { k: 'media', u: 1, cat: 'X', valor: 31000, meses: 1, dono: 'casal' } };
+  C.diasDoCiclo(C.cicloDe(21, '2026-12-21')).forEach((x, i) => { it[`g${i}`] = { ...g(x, 2000, 'casal'), local: i % 2 ? 'l1' : 'l2' }; });
+  const m = C.medias(base(it, comLocais), 'nos', C.cicloDe(21, '2027-01-25'), '2027-01-25');
+  assert.equal(m.reduce((t, x) => t + x.media, 0), 46500); assert.equal(m.length, 3);
+});
+test('média com início futuro não pesa antes nem se dilui nos ciclos anteriores', () => {
+  const it = { m: { k: 'media', u: 1, cat: 'X', valor: 1000, meses: 1, dono: 'casal', de: '2027-01-21' } };
+  C.diasDoCiclo(C.cicloDe(21, '2026-12-21')).forEach((x, i) => { it[`z${i}`] = { k: 'dia', u: 1, dono: 'p1', data: x }; });
+  const t = (d) => C.calcular(base(it), { visao: 'nos', dataRef: d, hoje: '2027-01-25' }).totais.media;
+  assert.equal(t('2027-01-10'), 0); assert.equal(t('2027-01-25'), 1000);
+});
+test('divisão pela receita: líquida ou bruta, com ou sem repasse, e pendente sem receita própria', () => {
+  const it = { r1: rec(100000), d1: { k: 'desconto', u: 1, dono: 'p1', valor: 20000, dia: 21 }, t: { k: 'fixa', u: 1, dono: 'p1', valor: 10000, dia: 21, transf: true }, m: { k: 'media', u: 1, cat: 'X', valor: 50000, meses: 1, dono: 'casal', local: 'l1' }, g: { ...g('2026-12-22', 10000, 'casal'), local: 'l1', quem: 'p2' } };
+  const f = (extra, cfg) => C.resumoCasal(base({ ...it, ...extra }, { ...comLocais, ...cfg }), op('nos')).receita;
+  assert.deepEqual(f().falta, ['p2']); assert.equal(f().pct, null);
+  const r2 = { r2: rec(20000, 'p2') };
+  let r = f(r2); assert.equal(r.p1, 70000); assert.equal(r.p2, 30000); assert.equal(r.pct, 70);
+  assert.deepEqual([r.pessoas.p1.previsto, r.pessoas.p2.previsto, r.pessoas.p1.caberia, r.pessoas.p1.diferenca, r.pessoas.p2.diferenca, r.pessoas.p2.destinou], [35000, 15000, 7000, -7000, 7000, 33.3]);
+  assert.equal(f(r2, { rendaRepasse: false }).pct, 80); r = f(r2, { rendaBase: 'bruta', rendaRepasse: false }); assert.equal(r.pct, 83.3);
+});
+test('conta encerrada mantém os meses pagos; previsto não muda com o valor pago', () => {
+  const c = { k: 'fixa', u: 1, dono: 'casal', valor: 1000, dia: 5, local: 'l1' }, p = { k: 'pago', u: 1, conta: 'c', mes: '2027-01', valor: 1100, quem: 'p1' };
+  const t = (st, ref = '2026-12-22') => C.resumoCasal(base({ c: { ...c, status: st }, p }, comLocais), { dataRef: ref, hoje: '2027-01-30' }).total;
+  assert.deepEqual([t('ativa').previsto, t('ativa').pago], [1000, 1100]); assert.equal(t('encerrada').pago, 1100); assert.equal(t('encerrada', '2027-01-25').previsto, 0);
+});
+test('médias da mesma categoria: meses diferentes e início próprio em um local', () => {
+  const m = (valor, x = {}) => ({ k: 'media', u: 1, cat: 'X', valor, meses: 1, dono: 'casal', ...x });
+  const soma = (it, d) => C.medias(base(it, comLocais), 'nos', C.cicloDe(21, d), '2027-02-25');
+  assert.equal(soma({ a: m(10000, { meses: 3 }), b: m(5000) }, '2026-12-22')[0].media, 15000);
+  const it = { a: m(1000, { local: 'l1' }), b: m(500, { local: 'l2', de: '2027-02-21' }) }; C.diasDoCiclo(C.cicloDe(21, '2026-12-21')).forEach((x, i) => { it[`g${i}`] = { ...g(x, 100, 'casal'), local: 'l1' }; });
+  const r = soma(it, '2027-02-25'); assert.equal(r.find((x) => x.local === 'l1').media, 2050); assert.equal(r.find((x) => x.local === 'l2').media, 500);
+});
+test('estorno não gera percentual enganoso e despesa sem anotação é contada', () => {
+  const t = C.resumoCasal(base({ a: { ...g('2026-12-22', 10000, 'casal'), quem: 'p1' }, b: { ...g('2026-12-22', -5000, 'casal'), quem: 'p2' }, c: g('2026-12-22', 100, 'casal'), d: g('2026-12-22', -100, 'casal') }, comLocais), op('nos')).total;
+  assert.equal(t.pctEfetivo, null); assert.equal(t.qtdSemQuem, 2);
 });
