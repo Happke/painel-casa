@@ -72,6 +72,10 @@ export function parteDe(valor, item, visao, cfg, reg) {
 
 /** Datas em que uma conta mensal (ou única) cai no intervalo. No máximo uma por mês do calendário. */
 export function ocorrencias(item, ini, fim, diaPadrao, pagos = {}) {
+  if (item.k === 'somadesc') { // soma pronta por ciclo; se o ciclo mudou depois dela, vale a do ciclo que contém esta data
+    const s = item.lista.find(([a, b]) => a === ini && b === fim) || item.lista.find(([a, b]) => a <= ini && ini <= b);
+    return s ? [{ data: ini, chave: ini.slice(0, 7), real: null, valor: s[2] }] : [];
+  }
   const parada = item.status && item.status !== 'ativa'; // parada: só ficam os meses que já foram pagos
   const vale = (d) => d >= ini && d <= fim && (!item.de || d >= item.de) && (!item.ate || d <= item.ate);
   const monta = (d) => { const chave = d.slice(0, 7); const real = pagos[chave]; return { data: d, chave, real: real ?? null, valor: real ?? item.valor }; };
@@ -93,6 +97,13 @@ export function ocorrencias(item, ini, fim, diaPadrao, pagos = {}) {
 export const donoNaConta = (g) => (g.dono === 'aberto' ? g.portador || g.por || 'aberto' : g.dono);
 
 const passaFiltro = (dono, filtro) => filtro === 'tudo' || (filtro === 'casal' ? dono === 'casal' : dono === 'p1' || dono === 'p2');
+
+/** Descontos em folha: o detalhe, se esta sessão o abre; senão, a soma que o dono deixou no cofre comum. */
+export function ehDesconto(dados) {
+  const det = {}, fechado = {};
+  for (const i of Object.values(dados.itens)) if (!i.x) { if (i.k === 'desconto') det[i.dono] = true; if (i.k === 'selado') fechado[i.de] = true; }
+  return (i) => (i.k === 'somadesc' ? !det[i.dono] || !!fechado[i.dono] : i.k === 'desconto' && !fechado[i.dono]);
+}
 
 /** Quais pessoas já usam o painel (têm algum gasto, conta ou receita própria). */
 export function pessoasAtivas(dados) {
@@ -166,11 +177,11 @@ function pagamentos(dados) {
  *  Só há proporção quando os dois têm receita própria cadastrada: o repasse de um para o outro, sozinho, não basta. */
 export function rendas(dados, ciclo) {
   const cfg = config(dados), { pagos } = pagamentos(dados), v = { p1: 0, p2: 0 }, propria = { p1: false, p2: false };
-  const outra = { p1: 'p2', p2: 'p1' };
+  const outra = { p1: 'p2', p2: 'p1' }, desc = ehDesconto(dados);
   for (const [id, i] of Object.entries(dados.itens)) {
-    if (i.x || !outra[i.dono] || !(i.k === 'receita' || i.k === 'desconto' || (i.k === 'fixa' && i.transf))) continue;
+    if (i.x || !outra[i.dono] || !(i.k === 'receita' || desc(i) || (i.k === 'fixa' && i.transf))) continue;
     const t = ocorrencias(i, ciclo.ini, ciclo.fim, cfg.inicios[i.dono] || 1, pagos[id]).reduce((a, o) => a + o.valor, 0);
-    if (i.k === 'receita') { v[i.dono] += t; if (t > 0) propria[i.dono] = true; } else if (i.k === 'desconto') { if (cfg.rendaBase !== 'bruta') v[i.dono] -= t; } else if (cfg.rendaRepasse) { v[i.dono] -= t; v[outra[i.dono]] += t; }
+    if (i.k === 'receita') { v[i.dono] += t; if (t > 0) propria[i.dono] = true; } else if (desc(i)) { if (cfg.rendaBase !== 'bruta') v[i.dono] -= t; } else if (cfg.rendaRepasse) { v[i.dono] -= t; v[outra[i.dono]] += t; }
   }
   const p1 = Math.max(0, v.p1), p2 = Math.max(0, v.p2), falta = ['p1', 'p2'].filter((p) => !propria[p]);
   return { p1, p2, falta, fracao: falta.length || p1 + p2 === 0 ? null : p1 / (p1 + p2) };
@@ -225,7 +236,8 @@ export function calcular(dados, { visao, dataRef, filtro = 'tudo', hoje }) {
   const participa = (dono) => visao === 'nos' || dono === visao || dono === 'casal';
   const padrao = (dono) => cfg.inicios[dono === 'casal' ? 'nos' : dono] || 1;
   const { pagos, regs } = pagamentos(dados);
-  const abre = (tipo) => Object.entries(dados.itens).filter(([, i]) => i.k === tipo && !i.x && participa(i.dono)).flatMap(([id, i]) =>
+  const desc = ehDesconto(dados);
+  const abre = (tipo) => Object.entries(dados.itens).filter(([, i]) => (tipo === 'desconto' ? desc(i) : i.k === tipo) && !i.x && participa(i.dono)).flatMap(([id, i]) =>
     ocorrencias(i, ciclo.ini, ciclo.fim, padrao(i.dono), pagos[id]).map((o) => { const reg = regs[id]?.[o.chave]; return { ...o, item: i, reg, parte: parte(o.valor, i, reg) }; }).filter(minha));
   const soma = (l) => l.reduce((t, o) => t + o.parte, 0);
 
@@ -344,6 +356,7 @@ export function planejaEntrada(dados, novo, estrito) {
   for (const [id, r] of Object.entries(novo)) {
     const a = dados.itens[id];
     if (r.x) { if (a && !a.x) { if (r.k === 'gasto' && a.cartao && a.dono !== 'aberto') p.mantidos.push([id, a]); else { p.regs.push({ id, k: a.k, x: true }); p.retirados.push([id, a]); } } else if (!a && !estrito) p.regs.push({ id, k: r.k, x: true }); continue; }
+    if (a?.k === 'selado' && !a.x) { p.mantidos.push([id, r]); continue; } // detalhe trancado que esta senha não abre
     if (a && ((estrito && a.x) || (r.k === 'gasto' && r.cartao && (a.x || a.dono !== 'aberto')))) { p.mantidos.push([id, a.x ? r : a]); continue; }
     const base = a?.x ? {} : a || {};
     if (base.k && base.k !== r.k) throw new Error('formato');

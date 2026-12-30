@@ -1,7 +1,8 @@
-import * as C from './calc.js?v=8';
-import * as K from './cofre.js?v=8';
-import { origem, lerNuvem, gravarNuvem, codigoDe, linkPessoal } from './nuvem.js?v=8';
-import { interpretar, sugerirCategoria, textoDoArquivo } from './leitura.js?v=8';
+import * as C from './calc.js?v=9';
+import * as K from './cofre.js?v=9';
+import * as R from './reserva.js?v=9';
+import { origem, lerNuvem, gravarNuvem, codigoDe, linkPessoal } from './nuvem.js?v=9';
+import { interpretar, sugerirCategoria, textoDoArquivo } from './leitura.js?v=9';
 
 const { reais, lerValor, lista } = C;
 const TRANCA_MIN = 15;
@@ -82,21 +83,33 @@ const soltaPendencias = (lidas) => { for (const [k, t] of lidas) if (k !== PENDE
 function grava(...registros) {
   for (const r of registros) {
     const id = r.id || novoId(), antes = S.dados.itens[id];
-    const { id: _, ...resto } = r;
+    const { id: _, u: _u, ...resto } = r;
     S.dados.itens[id] = { ...resto, u: Math.max(Date.now(), (antes?.u || 0) + 1) };
   }
-  marcaMudanca(); desenha();
+  reserva(); marcaMudanca(); desenha();
 }
-const apaga = (id) => { const r = S.dados.itens[id]; S.dados.itens[id] = { k: r.k, x: true, u: Math.max(Date.now(), r.u + 1) }; marcaMudanca(); desenha(); };
+// A marca de reservado é posta antes de desenhar, para a tela não ficar com registros já trocados.
+const reserva = () => { if (S.priv) S.dados = R.prepara(S.dados, S.eu, !S.semDetalhe); };
+const apaga = (id) => { const r = S.dados.itens[id]; S.dados.itens[id] = { k: r.k, x: true, ...(r.so ? { so: r.so } : {}), u: Math.max(Date.now(), r.u + 1) }; reserva(); marcaMudanca(); desenha(); };
 const comId = (r) => ({ ...r, id: Object.entries(S.dados.itens).find(([, v]) => v === r)?.[0] });
 
 const escrita = () => S.dados.itens.escrita?.chave;
 const novaEscrita = () => ({ k: 'escrita', chave: K.b64(K.novaChave()), u: Date.now() });
+/** Cofre pronto para sair do aparelho: a parte reservada vai trancada. Sem a chave dela (cofre antigo), nada muda. */
+async function montar(s, acessos = s.acessos) {
+  if (s.priv) s.dados = R.prepara(s.dados, s.eu, !s.semDetalhe);
+  return K.montarCofre(s.bruta, acessos, s.priv ? await R.selar(s.dados, s.eu, s.priv, s.selos) : s.dados);
+}
+/** Lê uma versão do cofre e abre o que é desta pessoa. */
+async function abrir(s, cx) {
+  const cru = await K.abrirCofre(s.bruta, cx); if (!s.priv) return { dados: cru, aberto: false };
+  const r = await R.desselar(cru, s.eu, s.priv, s.selos); s.semDetalhe = r.presos; r.dados = R.prepara(r.dados, s.eu, false); return r;
+}
 let timer, fila = Promise.resolve();
 function marcaMudanca() {
   S.mudou++;
   const s = S;
-  fila = fila.then(async () => { if (S === s) guardaPendente(await K.montarCofre(s.bruta, s.acessos, s.dados)); }).catch(() => {});
+  fila = fila.then(async () => { if (S === s) guardaPendente(await montar(s)); }).catch(() => {});
   clearTimeout(timer); timer = setTimeout(() => sincroniza().catch(() => {}), 1500);
 }
 function guardaPendente(t) { if (!guarda(PENDENTE, t)) avisa('Este navegador não deixou guardar a cópia local. Não feche antes de sincronizar.', 9000); }
@@ -113,7 +126,7 @@ async function fazSincronia(mudaAcessos) {
   const s = S; if (!s) return;
   if (!onde) {
     if (mudaAcessos) { s.acessos = mudaAcessos(s.acessos); }
-    const t = await K.montarCofre(s.bruta, s.acessos, s.dados);
+    const t = await montar(s);
     if (S === s) { if (guarda(PENDENTE, t)) { soltaPendencias(s.lidas); s.lidas = []; } else avisa('Este navegador não deixou guardar os dados. Baixe uma cópia em Ajustes.', 9000); s.estado = 'local'; pintaEstado(); }
     return;
   }
@@ -125,18 +138,19 @@ async function fazSincronia(mudaAcessos) {
       let acessos = s.acessos, igual = false;
       if (rem) {
         const cofre = K.lerCofre(rem.texto);
-        let vindo;
-        try { vindo = await K.abrirDados(s.bruta, cofre.dados); } catch { throw Object.assign(new Error(), { tipo: 'outrachave' }); }
+        let vindo, aberto;
+        try { ({ dados: vindo, aberto } = await abrir(s, cofre.dados)); } catch { throw Object.assign(new Error(), { tipo: 'outrachave' }); }
         if (S !== s) return;
-        const juntos = K.juntar(s.dados, vindo), veio = !K.iguais(juntos, s.dados);
-        s.dados = juntos; acessos = cofre.acessos; igual = K.iguais(juntos, vindo);
+        let juntos = K.juntar(s.priv ? R.prepara(s.dados, s.eu, false) : s.dados, vindo); if (s.priv) juntos = R.prepara(juntos, s.eu, !s.semDetalhe);
+        const veio = !K.iguais(juntos, s.dados);
+        s.dados = juntos; acessos = cofre.acessos; igual = !aberto && K.iguais(juntos, vindo);
         if (veio) desenha();
       }
       if (mudaAcessos) acessos = mudaAcessos(acessos);
       s.acessos = acessos;
       const marca = s.mudou;
       if (igual && !mudaAcessos) { guarda(COPIA, rem.texto); if (s.mudou === marca) limpaPendencia(s); break; }
-      const texto = await K.montarCofre(s.bruta, acessos, s.dados);
+      const texto = await montar(s, acessos);
       try { await gravarNuvem(onde, escrita(), texto, rem?.rev); } catch (e) { if (e.tipo === 'conflito' && i < 5) { await new Promise((ok) => setTimeout(ok, 300 + Math.random() * 900 * (i + 1))); continue; } throw e; }
       guarda(COPIA, texto); mudaAcessos = null;
       if (s.mudou === marca) { await fila; if (s.mudou === marca) limpaPendencia(s); break; }
@@ -207,19 +221,54 @@ function telaSenha(cofres, motivo) {
         for (cofre of cofres) { r = await K.abrirComSenha(cofre, s.value); if (r) break; }
         if (!r) { erro.textContent = 'Senha não confere.'; return; }
         const lidas = [], presos = [];
-        for (const [k, t] of pendencias()) try { r.dados = K.juntar(r.dados, await K.abrirDados(r.bruta, K.lerCofre(t).dados)); lidas.push([k, t]); } catch { presos.push([k, t]); }
+        const eu = r.dados.itens[`acesso_${r.acesso}`]?.pessoa || 'p1', sel = new Map();
+        const abreMeu = async (bruta, priv, cx) => { const cru = await K.abrirCofre(bruta, cx); return priv ? R.desselar(cru, eu, priv, sel) : { dados: cru, presos: 0 }; };
+        const base = r.priv ? await R.desselar(r.dados, eu, r.priv, sel) : { dados: r.dados, presos: 0 };
+        r.dados = base.dados; let mudou = false;
+        for (const [k, t] of pendencias()) {
+          try {
+            const cp = K.lerCofre(t); let d;
+            try { d = (await abreMeu(r.bruta, r.priv, cp.dados)).dados; } catch { // guardada antes de a chave do cofre mudar: a mesma senha ainda pode abri-la
+              const a = await K.abrirComSenha(cp, s.value); if (!a) throw new Error('presa');
+              d = a.priv ? (await R.desselar(a.dados, eu, a.priv, new Map())).dados : a.dados;
+              d = { itens: Object.fromEntries(Object.entries(d.itens).filter(([, x]) => !['acesso', 'escrita', 'caixa', 'selado'].includes(x.k))) }; mudou = true;
+            }
+            r.dados = K.juntar(r.dados, d); lidas.push([k, t]);
+          } catch { presos.push([k, t]); }
+        }
         // O que não abriu sai da pendência desta aba, que será limpa na próxima gravação.
         for (const p of presos) if (p[0] === PENDENTE) { const k = `${PREFIXO}preso.${Date.now()}`; if (!guarda(k, p[1])) throw new Error('espaço'); p[0] = k; guarda(PENDENTE, null); }
-        abreSessao({ ...r, acessos: cofre.acessos, lidas, presos });
+        let sessao = { ...r, acessos: cofre.acessos, lidas, presos, selos: sel, semDetalhe: base.presos };
+        if (!r.priv && onde) { b.textContent = 'Trancando a parte só sua…'; sessao = (await criaReserva(sessao, eu, s.value)) || sessao; }
+        abreSessao(sessao); if (mudou) marcaMudanca();
         if (presos.length) avisa('Há lançamentos deste aparelho presos a uma senha anterior. Recupere-os em Ajustes.', 10000);
       } catch { erro.textContent = 'Não foi possível abrir. Recarregue a página e tente de novo.'; } finally { b.disabled = false; b.textContent = 'Entrar'; }
     } }, usuarioOculto(), campo('Senha', s), erro, b)));
   s.focus();
 }
+/** Cofre antigo, sem parte reservada: cria a chave dela e, se só esta pessoa tem senha, troca também a chave do cofre,
+ *  para as versões guardadas na planilha até aqui continuarem abrindo só com a senha dela. Falhou: entra como antes e tenta na próxima. */
+async function criaReserva(s, eu, senha) {
+  try {
+    const rem = await lerNuvem(onde); if (!rem) return null;
+    const cofre = K.lerCofre(rem.texto), meu = cofre.acessos.find((a) => a.id === s.acesso); if (!meu || meu.reserva) return null;
+    const dados = K.juntar(s.dados, await K.abrirCofre(s.bruta, cofre.dados)), so = cofre.acessos.length === 1;
+    const velha = dados.itens.escrita?.chave, priv = K.novaChave(), bruta = so ? K.novaChave() : s.bruta, novo = await K.novoAcesso(bruta, senha, K.VOLTAS, priv), agora = Date.now();
+    dados.itens[`acesso_${s.acesso}`] = { k: 'acesso', x: true, u: agora }; dados.itens[`acesso_${novo.id}`] = { k: 'acesso', pessoa: eu, u: agora };
+    if (so) dados.itens.escrita = novaEscrita();
+    const n = { ...s, bruta, priv, acesso: novo.id, acessos: [...cofre.acessos.filter((a) => a.id !== s.acesso), novo], dados: R.prepara(dados, eu), selos: new Map(), semDetalhe: 0, eu };
+    const texto = await K.montarCofre(bruta, n.acessos, await R.selar(n.dados, eu, priv, n.selos));
+    // Antes de gravar, abre o cofre novo com a senha e confere que nada se perdeu.
+    const prova = await K.abrirComSenha(K.lerCofre(texto), senha), volta = prova?.priv && (await R.desselar(prova.dados, eu, prova.priv, new Map()));
+    if (!volta || volta.presos || !K.iguais(volta.dados, n.dados)) return null;
+    await gravarNuvem(onde, velha, texto, rem.rev, dados.itens.escrita.chave);
+    guarda(COPIA, texto); return n;
+  } catch { return null; }
+}
 function abreSessao(r) {
   S = { ...r, mudou: 0, estado: '' };
   const minha = S.dados.itens[`acesso_${S.acesso}`]?.pessoa || 'p1';
-  S.eu = minha; T = { aba: 'painel', visao: minha, filtro: 'tudo', ref: hojeOuInicio() };
+  S.eu = minha; T = { aba: 'painel', visao: minha, filtro: 'tudo', ref: hojeOuInicio() }; reserva();
   mexeu(); desenha(); sincroniza().catch(() => {}).then(buscaCaixa);
 }
 function hojeOuInicio() { const c = C.config(S.dados), h0 = C.hojeLocal(); return c.inicio && h0 < c.inicio ? c.inicio : h0; }
@@ -246,12 +295,12 @@ function telaPrimeira() {
         if (arq.files[0]) { let j; try { j = lerArquivoDados(await arq.files[0].text()); } catch { erro.textContent = 'Esse arquivo não é o de dados iniciais.'; return; } for (const [id, r] of Object.entries(j)) dados.itens[id] = { ...r, u: Date.now() }; }
         if (onde && (await lerNuvem(onde))) { erro.textContent = 'O cofre já existe. Recarregue a página para entrar nele.'; return; }
         dados.itens.escrita = novaEscrita();
-        const bruta = K.novaChave(), ac = await K.novoAcesso(bruta, p.senha);
+        const bruta = K.novaChave(), priv = K.novaChave(), ac = await K.novoAcesso(bruta, p.senha, K.VOLTAS, priv);
         dados.itens[`acesso_${ac.id}`] = { k: 'acesso', pessoa: 'p1', u: Date.now() };
-        const texto = await K.montarCofre(bruta, [ac], dados);
+        const nova = { bruta, priv, eu: 'p1', acesso: ac.id, acessos: [ac], dados, lidas: [], presos: [], selos: new Map(), semDetalhe: 0 }, texto = await montar(nova);
         if (onde) await gravarNuvem(onde, dados.itens.escrita.chave, texto, 0);
         guardaPendente(texto);
-        abreSessao({ bruta, acesso: ac.id, acessos: [ac], dados, lidas: [], presos: [] });
+        abreSessao(nova);
       } catch (e) { erro.textContent = e?.tipo === 'conflito' ? 'O cofre já existe. Recarregue a página para entrar nele.' : textoErro(e); } finally { b.disabled = false; b.textContent = 'Criar o cofre'; }
     } }, campo('Arquivo com os dados iniciais', arq), cs.nos, erro, b)));
 }
@@ -263,7 +312,7 @@ function lerDados(j) {
   for (const [id, r] of Object.entries(j.itens)) {
     if (!tipos.includes(r?.k)) throw new Error('formato');
     if ('valor' in r && !Number.isSafeInteger(r.valor)) throw new Error('formato');
-    if (id === '__proto__' || /^(escrita$|caixa$|acesso_|receb_)/.test(id) || (id === 'config') !== (r.k === 'config')) throw new Error('formato'); // registros internos nunca vêm de fora
+    if (id === '__proto__' || /^(escrita$|caixa$|acesso_|receb_|soma_)/.test(id) || (id === 'config') !== (r.k === 'config')) throw new Error('formato'); // registros internos nunca vêm de fora
     ok[id] = r;
   }
   return ok;
@@ -274,7 +323,7 @@ function incorpora(novo) { const p = C.planejaEntrada(S.dados, novo); grava(...p
 
 /* ---------- caixa de entrada: envios preparados na conversa, já trancados ---------- */
 async function buscaCaixa() {
-  const s = S, par = s?.dados.itens.caixa; if (!par || par.x) return;
+  const s = S, par = s?.dados.itens.caixa; if (!par || par.k !== 'caixa' || par.x) return;
   let envios;
   try { const resp = await fetch(new URL(`../caixa/caixa.json?t=${Date.now()}`, import.meta.url), { cache: 'no-store' }); if (!resp.ok) return; envios = (await resp.json()).envios; } catch { return; }
   if (!Array.isArray(envios)) return;
@@ -324,7 +373,8 @@ function folhaCaixa() {
   });
 }
 function folhaCodigo() {
-  const par = S.dados.itens.caixa, ligada = par && !par.x, recusados = Object.entries(S.dados.itens).filter(([, r]) => r.k === 'recebido' && !r.x && !r.sim);
+  if (S.eu !== 'p1') return null; // a chave da caixa fica na parte reservada de quem usa a conversa
+  const par = S.dados.itens.caixa, ligada = par?.k === 'caixa' && !par.x, recusados = Object.entries(S.dados.itens).filter(([, r]) => r.k === 'recebido' && !r.x && !r.sim);
   const liga = async () => { const p = await K.novoPar(); S.chegou = []; grava({ id: 'caixa', k: 'caixa', ...p }); copia(`painel-envio:${p.pub}`, 'Código copiado. Cole na conversa.'); };
   return h('section', { class: 'folha' }, h('h2', {}, 'Receber da conversa'), h('p', {}, ligada ? 'Ligado. O que você mandar na conversa chega trancado e aparece no Painel, para incluir com um toque.' : 'Crie o código de envio e cole na conversa. Ele só serve para trancar dados para este painel: não abre nada e não é a sua senha.'),
     h('div', { class: 'linha' }, ligada ? h('button', { onclick: () => copia(`painel-envio:${par.pub}`, 'Código copiado. Cole na conversa.') }, 'Copiar o código de envio') : h('button', { class: 'forte', onclick: liga }, 'Criar e copiar o código de envio'),
@@ -335,8 +385,8 @@ function folhaCodigo() {
 
 /* ---------- telas ---------- */
 /** De quem é um registro reservado: descontos em folha e as dívidas que eles abatem (mesmo nome). null = visível a todos. */
-const reservadoDe = (r) => (r.k === 'desconto' ? (r.dono === 'p1' || r.dono === 'p2' ? r.dono : null) : r.k === 'divida' || r.k === 'atrasado' ? lista(S.dados, 'desconto').find((d) => d.desc.trim().toLowerCase() === String(r.desc || '').trim().toLowerCase())?.dono || null : null);
-/** O detalhe reservado só aparece para o dono, e só na visão individual dele. É escolha de tela: não é uma tranca. */
+const reservadoDe = (r) => r.so || (r.k === 'somadesc' ? r.dono : r.k === 'desconto' ? (r.dono === 'p1' || r.dono === 'p2' ? r.dono : null) : r.k === 'divida' || r.k === 'atrasado' ? lista(S.dados, 'desconto').find((d) => d.desc.trim().toLowerCase() === String(r.desc || '').trim().toLowerCase())?.dono || null : null);
+/** O detalhe reservado só aparece para o dono, e só na visão individual dele. Nos dados gravados, quem garante isso é a parte reservada (reserva.js). */
 const mostraDetalhe = (r) => { const d = reservadoDe(r); return !d || (S.eu === d && T.visao === d); };
 const nomeDono = (d) => (d === 'casal' ? 'Casal' : d === 'aberto' ? 'A classificar' : C.config(S.dados).nomes[d]);
 const opDonos = () => [['casal', 'Despesa do casal'], ['p1', `Individual: ${nomeDono('p1')}`], ['p2', `Individual: ${nomeDono('p2')}`]];
@@ -574,12 +624,18 @@ function telaGastos(R) {
     : h('p', { class: 'leve' }, 'Nenhum gasto neste ciclo. Toque em Lançar para registrar o primeiro.'));
 }
 
+function descartaDetalhe() {
+  formulario('Descartar o detalhe antigo?', [h('p', {}, 'Os descontos trancados com a senha anterior, e as dívidas ligadas a eles, serão apagados. A soma deles também sai das contas até você cadastrar de novo. Não dá para desfazer.')], () => {
+    for (const [id, r] of Object.entries(S.dados.itens)) if (r.k === 'selado' && !r.x && r.de === S.eu) S.dados.itens[id] = { k: 'selado', x: true, u: Math.max(Date.now(), r.u + 1) };
+    S.semDetalhe = 0; reserva(); marcaMudanca(); desenha(); avisa('Detalhe antigo descartado.');
+  }, { rotulo: 'Descartar' });
+}
 const ESTADOS = [['ativa', 'Ativa'], ['suspensa', 'Suspensa por enquanto'], ['quitada', 'Quitada'], ['encerrada', 'Encerrada']];
 function telaContas(R) {
   const bloco = (titulo, k, ocs, total) => {
     const parados = lista(S.dados, k).filter((i) => i.status && i.status !== 'ativa' && (T.visao === 'nos' || i.dono === T.visao || i.dono === 'casal'));
     const grupos = new Map(); for (const o of ocs) { const g = o.item.cat || o.item.bloco || titulo; if (!grupos.has(g)) grupos.set(g, []); grupos.get(g).push(o); }
-    if (k === 'desconto' && [...ocs.map((o) => o.item), ...parados].some((i) => !mostraDetalhe(i))) return h('section', { class: 'folha' }, h('h2', {}, `Descontos legais: ${reais(total)}`), h('p', { class: 'peq leve' }, 'Aqui aparece só a soma.'));
+    if (k === 'desconto' && [...ocs.map((o) => o.item), ...parados].some((i) => i.k === 'somadesc' || !mostraDetalhe(i))) return h('section', { class: 'folha' }, h('h2', {}, `Descontos legais: ${reais(total)}`), h('p', { class: 'peq leve' }, 'Aqui aparece só a soma.'), S.semDetalhe > 0 && T.visao === S.eu && [h('p', {}, 'O detalhe foi trancado com uma senha sua anterior, e a atual não o abre. Para voltar a lançar descontos, descarte o detalhe antigo e cadastre de novo.'), h('button', { onclick: descartaDetalhe }, 'Descartar o detalhe antigo')]);
     return h('section', { class: 'folha' }, h('div', { class: 'linha' }, h('h2', {}, `${titulo}: ${reais(total)}`)), [...grupos].map(([g, l]) => [h('div', { class: 'grupo' }, h('span', {}, g), h('span', { class: 'num' }, reais(l.reduce((a, o) => a + o.parte, 0)))),
       l.map((o) => h('div', { class: 'par' }, h('button', { class: 'item', onclick: () => formConta(o.item.k, comId(o.item)) }, h('span', {}, o.item.desc, h('small', {}, `${curta(o.data)} · ${selo(o.item, o.reg)}`)), h('span', { class: 'num' }, reais(o.parte))),
         h('button', { class: o.real !== null ? 'pago' : '', onclick: () => formReal(o.item.k, comId(o.item), o) }, o.real !== null ? (k === 'fixa' ? '✓ Paga' : '✓ Real') : (k === 'fixa' ? 'Pagar' : 'Confirmar'))))]),
@@ -626,7 +682,7 @@ function formGasto(g) {
 }
 function formConta(k, c) {
   const nomeK = { fixa: 'conta fixa', receita: 'receita', desconto: 'desconto em folha' }[k];
-  const desc = txt(c.desc), valor = din(c.valor), dia = h('input', { type: 'number', inputmode: 'numeric', min: 1, max: 31, value: c.dia || '' }), data = dt(c.data), dono = escolhe(c.dono || donoPadrao(), k === 'fixa' ? opDonos() : opDonos().slice(1).map(([v]) => [v, nomeDono(v)])), st = escolhe(c.status || 'ativa', ESTADOS), grupo = txt(k === 'desconto' ? c.bloco : c.cat), transf = h('input', { type: 'checkbox', checked: !!c.transf }), cc = k === 'fixa' ? camposCasal(c, dono) : null;
+  const desc = txt(c.desc), valor = din(c.valor), dia = h('input', { type: 'number', inputmode: 'numeric', min: 1, max: 31, value: c.dia || '' }), data = dt(c.data), dono = escolhe(c.dono || donoPadrao(), k === 'fixa' ? opDonos() : c.so ? [[c.dono, nomeDono(c.dono)]] : opDonos().slice(1).map(([v]) => [v, nomeDono(v)])), st = escolhe(c.status || 'ativa', ESTADOS), grupo = txt(k === 'desconto' ? c.bloco : c.cat), transf = h('input', { type: 'checkbox', checked: !!c.transf }), cc = k === 'fixa' ? camposCasal(c, dono) : null;
   formulario(`${c.id ? 'Editar' : 'Incluir'} ${nomeK}`, [campo('Descrição', desc), h('div', { class: 'dois' }, campo('Valor mensal (R$)', valor), campo('Dia do mês', dia)), campo('De quem é', dono), cc && cc.no, campo('Grupo', grupo), campo('Situação', st), campo('Data única (só se não se repete todo mês)', data), k === 'fixa' && h('label', { class: 'marca' }, transf, 'É dinheiro que uma pessoa do casal passa para a outra. No conjunto, não conta como despesa.')], () => {
     const v = lerValor(valor.value), d = dia.value === '' ? null : +dia.value; if (!desc.value.trim()) return 'Escreva a descrição.'; if (v === null) return 'Confira o valor.'; if (d !== null && !(Number.isInteger(d) && d >= 1 && d <= 31)) return 'O dia vai de 1 a 31.';
     grava({ ...c, por: c.por || S.eu, ...(cc ? cc.ler() : {}), k, desc: desc.value.trim(), valor: v, dia: d, data: data.value || null, dono: dono.value, status: st.value, ...(k === 'fixa' ? { transf: transf.checked && dono.value !== 'casal' } : {}), [k === 'desconto' ? 'bloco' : 'cat']: grupo.value.trim() });
@@ -716,57 +772,60 @@ function telaAjustes() {
     h('section', { class: 'folha' }, h('h2', {}, 'Pessoas e ciclos'), h('form', { novalidate: true, onsubmit: (ev) => { ev.preventDefault(); const dias = [i1, i2, ic].map((x) => +x.value); if (!dias.every((d) => Number.isInteger(d) && d >= 1 && d <= 28)) { e1.textContent = 'O ciclo pode começar do dia 1 ao 28.'; return; } const p = +dv.value, t = +tol.value; if (dv.value === '' || p < 0 || p > 100 || tol.value === '' || t < 0 || t > 50) { e1.textContent = 'Confira os percentuais.'; return; }
       grava({ ...S.dados.itens.config, id: 'config', k: 'config', nomes: { p1: n1.value.trim() || 'Pessoa 1', p2: n2.value.trim() || 'Pessoa 2' }, inicios: { p1: dias[0], p2: dias[1], nos: dias[2] }, divisaoP1: p, tolerancia: t, rendaBase: rb.value, rendaRepasse: rr.checked }); avisa('Ajustes salvos.'); } },
     h('div', { class: 'dois' }, campo('Primeira pessoa', n1), campo('Segunda pessoa', n2), campo('Dia em que o ciclo dela começa', i1), campo('Dia em que o ciclo dela começa', i2)), campo('Dia em que começa o ciclo conjunto', ic), campo(`Despesas do casal sem local definido: parte de ${cfg.nomes.p1} (%)`, dv), campo('Margem para contar como empate (%)', tol), campo('Receita usada para dividir as despesas do casal', rb), h('label', { class: 'marca' }, rr, 'Nessa divisão, contar o repasse mensal como receita de quem recebe'), e1, h('button', { class: 'forte' }, 'Salvar'))),
-    h('section', { class: 'folha' }, h('h2', {}, 'Senhas'), h('p', {}, acessos.length > 1 ? 'Cada um já tem a própria senha.' : `Só ${nomeDono(S.eu)} tem senha por enquanto.`), h('div', { class: 'linha' }, h('button', { onclick: () => formSenhaOutro(outro) }, acessos.includes(outro) ? `Refazer a senha de ${nomeDono(outro)}` : `Criar a senha de ${nomeDono(outro)}`), h('button', { onclick: formMinhaSenha }, 'Trocar a minha senha'), h('button', { onclick: () => tranca('Trancado.') }, 'Trancar agora')), S.presos.length > 0 && h('p', {}, h('br'), h('button', { class: 'forte', onclick: formPresos }, 'Recuperar lançamentos presos à senha anterior')), h('p', { class: 'peq leve' }, h('br'), 'Não existe “esqueci a senha”. Se um esquecer, o outro entra e cria uma nova para ele.'))),
+    h('section', { class: 'folha' }, h('h2', {}, 'Senhas'), h('p', {}, acessos.length > 1 ? 'Cada um já tem a própria senha.' : `Só ${nomeDono(S.eu)} tem senha por enquanto.`), h('div', { class: 'linha' }, h('button', { onclick: () => formSenhaOutro(outro) }, acessos.includes(outro) ? `Refazer a senha de ${nomeDono(outro)}` : `Criar a senha de ${nomeDono(outro)}`), h('button', { onclick: formMinhaSenha }, 'Trocar a minha senha'), h('button', { onclick: () => tranca('Trancado.') }, 'Trancar agora')), S.presos.length > 0 && h('p', {}, h('br'), h('button', { class: 'forte', onclick: formPresos }, 'Recuperar lançamentos presos à senha anterior')), h('p', { class: 'peq leve' }, h('br'), 'Não existe “esqueci a senha”. Se um esquecer, o outro entra e cria uma nova para ele; só o detalhe dos descontos em folha de quem esqueceu se perde.'))),
   h('div', {}, h('section', { class: 'folha' }, h('h2', {}, 'Locais das despesas do casal'), h('p', {}, temLocais() ? `${cfg.locais.l1.nome}: cabe a ${cfg.nomes.p1}. ${cfg.locais.l2.nome}: cabe a ${cfg.nomes.p2}. ${cfg.locais.l3.nome}: cabe a quem lançou.` : 'Ainda não definidos.'), h('button', { onclick: formLocais }, 'Definir locais')), onde && h('section', { class: 'folha' }, h('h2', {}, 'Usar no iPhone'), h('p', {}, 'Abra o link pessoal no Safari, toque em Compartilhar e em Adicionar à Tela de Início. O link serve para os dois; cada um entra com a própria senha.'), h('button', { onclick: () => copia(linkPessoal(onde), 'Link copiado.') }, 'Copiar o link pessoal')),
     onde && folhaCodigo(),
-    h('section', { class: 'folha' }, h('h2', {}, 'Arquivos'), h('div', { class: 'linha' }, h('button', { onclick: () => importar() }, 'Importar dados'), h('button', { onclick: async () => baixar(`cofre-${C.hojeLocal()}.json`, await K.montarCofre(S.bruta, S.acessos, S.dados)) }, 'Baixar cópia com senha'), h('button', { onclick: exportarAberto }, 'Baixar cópia aberta')))));
+    h('section', { class: 'folha' }, h('h2', {}, 'Arquivos'), h('div', { class: 'linha' }, h('button', { onclick: () => importar() }, 'Importar dados'), h('button', { onclick: async () => baixar(`cofre-${C.hojeLocal()}.json`, await montar(S)) }, 'Baixar cópia com senha'), h('button', { onclick: exportarAberto }, 'Baixar cópia aberta')))));
 }
 function formPresos() {
   const i = h('input', { type: 'password', autocomplete: 'off' });
   formulario('Recuperar lançamentos', [h('p', {}, 'Este aparelho guardou lançamentos que não chegaram à planilha antes de a senha mudar. Digite a senha que você usava antes.'), campo('Senha anterior', i)], async () => {
     const abertos = [];
-    for (const [k, t] of S.presos) { let v = null; try { v = await K.abrirComSenha(K.lerCofre(t), i.value); } catch { /* cópia ilegível: fica onde está */ } if (v) abertos.push([k, t, v.dados]); }
+    for (const [k, t] of S.presos) { let v = null; try { v = await K.abrirComSenha(K.lerCofre(t), i.value); } catch { /* cópia ilegível: fica onde está */ } if (v) abertos.push([k, t, v.priv ? (await R.desselar(v.dados, S.eu, v.priv, new Map())).dados : v.dados]); }
     if (!abertos.length) return 'Essa senha não abriu os lançamentos guardados.';
     for (const [k, t, d] of abertos) {
-      for (const [id, reg] of Object.entries(d.itens)) if (!['acesso', 'escrita', 'config', 'caixa'].includes(reg.k)) S.dados = K.juntar(S.dados, { itens: { [id]: reg } });
+      for (const [id, reg] of Object.entries(d.itens)) if (!['acesso', 'escrita', 'config', 'caixa', 'selado', 'somadesc'].includes(reg.k)) S.dados = K.juntar(S.dados, { itens: { [id]: reg } });
       S.lidas.push([k, t]); S.presos = S.presos.filter(([x]) => x !== k);
     }
-    marcaMudanca(); desenha(); avisa('Lançamentos recuperados.');
+    reserva(); marcaMudanca(); desenha(); avisa('Lançamentos recuperados.');
   }, { rotulo: 'Recuperar' });
 }
 function formSenhaOutro(p) {
   const cs = camposSenha();
-  formulario(`Senha de ${nomeDono(p)}`, [h('p', {}, `Passe o aparelho para ${nomeDono(p)} digitar a senha.`), cs.nos], async () => {
-    const r = cs.ler(); if (r.erro) return r.erro; const novo = await K.novoAcesso(S.bruta, r.senha), velhos = Object.entries(S.dados.itens).filter(([id, i]) => id.startsWith('acesso_') && !i.x && i.pessoa === p).map(([id]) => id.slice(7));
+  const refaz = S.acessos.some((a) => S.dados.itens[`acesso_${a.id}`]?.pessoa === p);
+  formulario(`Senha de ${nomeDono(p)}`, [h('p', {}, `Passe o aparelho para ${nomeDono(p)} digitar a senha.`), refaz && h('p', { class: 'erro' }, `Atenção: o detalhe dos descontos de ${nomeDono(p)} só abre com a senha atual. Criando outra por aqui, esse detalhe se perde e fica só a soma. O resto continua igual.`), cs.nos], async () => {
+    const r = cs.ler(); if (r.erro) return r.erro; if (!S.priv) return 'Antes, tranque o painel e entre de novo com internet, para criar a sua parte reservada.'; const novo = await K.novoAcesso(S.bruta, r.senha, K.VOLTAS, K.novaChave()), velhos = Object.entries(S.dados.itens).filter(([id, i]) => id.startsWith('acesso_') && !i.x && i.pessoa === p).map(([id]) => id.slice(7));
     S.dados.itens[`acesso_${novo.id}`] = { k: 'acesso', pessoa: p, u: Date.now() }; S.mudou++; await sincroniza((l) => [...l.filter((a) => !velhos.includes(a.id)), novo]); avisa('Senha criada.'); desenha();
   }, { rotulo: 'Criar senha' });
 }
 function formMinhaSenha() {
   const at = h('input', { type: 'password', autocomplete: 'current-password' }), cs = camposSenha(), refaz = h('input', { type: 'checkbox' });
   formulario('Trocar a minha senha', [campo('Senha atual', at), cs.nos, h('label', { class: 'marca' }, refaz, h('span', {}, 'Alguém pode ter descoberto a senha antiga: refazer também a chave do cofre. ', h('small', { class: 'leve' }, `${nomeDono(S.eu === 'p1' ? 'p2' : 'p1')} terá de criar a senha de novo. As versões antigas guardadas na planilha continuam abrindo com a senha antiga.`)))], async () => {
-    const r = cs.ler(); if (r.erro) return r.erro; const meu = S.acessos.filter((a) => a.id === S.acesso); if (!(await K.abrirComSenha({ acessos: meu, dados: await K.fecharDados(S.bruta, S.dados) }, at.value))) return 'A senha atual não confere.';
-    if (!refaz.checked) { const novo = await K.novoAcesso(S.bruta, r.senha), velho = S.acesso; S.dados.itens[`acesso_${novo.id}`] = { k: 'acesso', pessoa: S.eu, u: Date.now() }; S.mudou++; await sincroniza((l) => [...l.filter((a) => a.id !== velho), novo]); S.acesso = novo.id; avisa('Senha trocada.'); return; }
+    const r = cs.ler(); if (r.erro) return r.erro; const meu = S.acessos.filter((a) => a.id === S.acesso); if (!(await K.abrirComSenha({ acessos: meu, dados: await K.fecharDados(S.bruta, { itens: {} }) }, at.value))) return 'A senha atual não confere.';
+    if (!refaz.checked) { const novo = await K.novoAcesso(S.bruta, r.senha, K.VOLTAS, S.priv), velho = S.acesso; S.dados.itens[`acesso_${novo.id}`] = { k: 'acesso', pessoa: S.eu, u: Date.now() }; S.mudou++; await sincroniza((l) => [...l.filter((a) => a.id !== velho), novo]); S.acesso = novo.id; avisa('Senha trocada.'); return; }
     await sincroniza(); // traz o que o outro lançou antes de mudar a chave
-    const s0 = S, velha = escrita(), nova = novaEscrita(), bruta = K.novaChave(), novo = await K.novoAcesso(bruta, r.senha);
+    const s0 = S, velha = escrita(), nova = novaEscrita(), bruta = K.novaChave(), priv = K.novaChave(), novo = await K.novoAcesso(bruta, r.senha, K.VOLTAS, priv), selos = new Map();
+    if (s0.semDetalhe) return 'Há detalhes de descontos que a sua senha não abre. Refazer o cofre os apagaria; troque só a senha.';
     let dados;
     for (let i = 0; ; i++) {
       const rem = onde ? await lerNuvem(onde) : null;
       if (rem && i > 0) { // a resposta anterior pode ter se perdido depois de gravada
-        const jaFoi = await K.abrirDados(bruta, K.lerCofre(rem.texto).dados).catch(() => null);
-        if (jaFoi) { dados = jaFoi; guarda(COPIA, rem.texto); guarda(PENDENTE, null); break; }
+        const jaFoi = await K.abrirCofre(bruta, K.lerCofre(rem.texto).dados).catch(() => null);
+        if (jaFoi) { dados = (await R.desselar(jaFoi, s0.eu, priv, selos)).dados; guarda(COPIA, rem.texto); guarda(PENDENTE, null); break; }
       }
-      if (rem) s0.dados = K.juntar(s0.dados, await K.abrirDados(s0.bruta, K.lerCofre(rem.texto).dados));
+      if (rem) s0.dados = K.juntar(s0.dados, (await abrir(s0, K.lerCofre(rem.texto).dados)).dados);
       dados = structuredClone(s0.dados);
       for (const id of Object.keys(dados.itens)) if (/^acesso_/.test(id)) dados.itens[id] = { k: dados.itens[id].k, x: true, u: Date.now() };
       dados.itens[`acesso_${novo.id}`] = { k: 'acesso', pessoa: s0.eu, u: Date.now() };
       dados.itens.escrita = nova;
       if (dados.itens.caixa) dados.itens.caixa = { k: 'caixa', x: true, u: Date.now() }; // chave antiga pode ter sido vista: exige novo código de envio
-      const texto = await K.montarCofre(bruta, [novo], dados);
+      dados = R.prepara(dados, s0.eu);
+      const texto = await K.montarCofre(bruta, [novo], await R.selar(dados, s0.eu, priv, selos));
       if (!rem) { if (!guarda(PENDENTE, texto)) return 'Este navegador não deixou guardar o cofre novo. Nada mudou.'; guarda(COPIA, null); break; }
       try { await gravarNuvem(onde, velha, texto, rem.rev, nova.chave); guarda(COPIA, texto); guarda(PENDENTE, null); break; } catch (e) { if (!['conflito', 'rede', 'chave'].includes(e.tipo) || i >= 4) throw e; await new Promise((ok) => setTimeout(ok, 1000 * (i + 1))); }
     }
     if (S !== s0) return;
-    Object.assign(S, { bruta, acesso: novo.id, acessos: [novo], dados }); desenha(); avisa('Cofre refeito com a nova senha.', 7000);
+    Object.assign(S, { bruta, priv, selos, acesso: novo.id, acessos: [novo], dados }); desenha(); avisa('Cofre refeito com a nova senha.', 7000);
   }, { rotulo: 'Trocar' });
 }
 const contaArquivo = (novo) => { const ids = Object.keys(novo), sub = ids.filter((i) => S.dados.itens[i] && !S.dados.itens[i].x).length; return `${ids.length - sub} registro(s) novo(s) e ${sub} atualização(ões).`; };
@@ -778,8 +837,8 @@ function importar(pronto) {
     avisa(`Dados importados.${n ? ` ${n} compra(s) já lançada(s) não foram repetidas.` : ''}`); }, { rotulo: 'Importar' });
 }
 function exportarAberto() {
-  formulario('Baixar cópia aberta', [h('p', {}, 'Este arquivo sai sem criptografia: quem o tiver lê tudo. Serve para conferência ou para montar planilhas. Não o deixe em pasta compartilhada.')], () => { const alheio = (r) => { const d = reservadoDe(r); return d && d !== S.eu; }, somas = lista(S.dados, 'desconto').filter((r) => alheio(r) && (!r.status || r.status === 'ativa')).reduce((a, r) => a + r.valor, 0);
-    const itens = Object.fromEntries(Object.entries(S.dados.itens).filter(([, r]) => !r.x && !alheio(r) && !['escrita', 'acesso', 'caixa', 'recebido'].includes(r.k)).map(([id, { u, ...r }]) => [id, r])); baixar(`painel-aberto-${C.hojeLocal()}.json`, JSON.stringify({ formato: 'painel-dados', ...(somas ? { descontosLegaisSomados: somas } : {}), itens }, null, 1)); }, { rotulo: 'Baixar mesmo assim' });
+  formulario('Baixar cópia aberta', [h('p', {}, 'Este arquivo sai sem criptografia: quem o tiver lê tudo. Serve para conferência ou para montar planilhas. Não o deixe em pasta compartilhada.')], () => { const alheio = (r) => { const d = reservadoDe(r); return d && d !== S.eu; }, somas = lista(S.dados, 'somadesc').filter((r) => alheio(r)).map((r) => r.lista);
+    const itens = Object.fromEntries(Object.entries(S.dados.itens).filter(([, r]) => !r.x && !alheio(r) && !['escrita', 'acesso', 'caixa', 'recebido', 'selado', 'somadesc'].includes(r.k)).map(([id, { u, ...r }]) => [id, r])); baixar(`painel-aberto-${C.hojeLocal()}.json`, JSON.stringify({ formato: 'painel-dados', ...(somas.length ? { descontosLegaisSomados: somas } : {}), itens }, null, 1)); }, { rotulo: 'Baixar mesmo assim' });
 }
 
 inicio(); confereVersao();
