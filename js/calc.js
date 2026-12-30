@@ -362,25 +362,46 @@ const palavras = (t) => String(t).normalize('NFD').replace(/[\u0300-\u036f]/g, '
 export const pareceFixa = (dados, i) => { const l = palavras(i.desc); return vivos(dados, 'fixa').find((f) => (!f.status || f.status === 'ativa') && Math.abs(f.valor - i.valor) <= f.valor * 0.25 && palavras(f.desc).some((n) => !GENERICAS.has(n) && l.some((p) => p === n || (n.length > 3 && p.startsWith(n))))); };
 export const mesmaCompra = (a, b) => a.data === b.data && a.valor === b.valor && a.desc.trim().toLowerCase() === b.desc.trim().toLowerCase();
 
+/** Cruza lançamentos novos com os que já existem, um para um: duas compras iguais de verdade só somem se as duas já estiverem lançadas.
+ *  Devolve, para cada novo já visto, { certeza, g }. Certeza: mesma data e valor, e o mesmo lugar. Dúvida: mesma data e valor com outro nome,
+ *  ou o mesmo lugar e valor em data próxima vindo de outra fonte (cartão, conta). Na dúvida, quem decide é a pessoa. */
+export function cruza(existentes, novos) {
+  existentes = existentes.filter((g) => !g.parte); // compra dividida: vale o total da original
+  const quando = (g) => g.orig || g.data, quanto = (g) => g.tot ?? g.valor, usados = new Set(), res = new Map(), longe = (a, b) => Math.abs(Date.parse(a) - Date.parse(b)) / 864e5;
+  const passo = (certeza, serve) => novos.forEach((n, i) => { if (res.has(i)) return; const g = existentes.find((x) => !usados.has(x) && quanto(x) === n.valor && serve(x, n)); if (g) { usados.add(g); res.set(i, { certeza, g }); } });
+  const fonte = (g) => String(g.forma || '').trim().toLowerCase();
+  passo(true, (g, n) => mesmaCompra({ ...g, valor: quanto(g), data: quando(g) }, { ...n, data: quando(n) }));
+  passo(true, (g, n) => quando(g) === quando(n) && similar(g.desc, n.desc));
+  passo(false, (g, n) => quando(g) === quando(n));
+  passo(false, (g, n) => fonte(g) !== fonte(n) && similar(g.desc, n.desc) && longe(quando(g), quando(n)) <= 3);
+  return res;
+}
+/** Divide uma compra: cada parte vira um gasto próprio e a original fica com o resto. Guarda em `tot` o valor do extrato, para reconhecê-la se vier de novo. */
+export function divide(g, partes) {
+  const soma = partes.reduce((a, p) => a + p.valor, 0), s = Math.sign(g.valor);
+  if (!partes.length || partes.some((p) => Math.sign(p.valor) !== s) || Math.abs(soma) >= Math.abs(g.valor)) return null;
+  const { id, u, tot, ...base } = g, resto = g.valor - soma, vp = (v) => (g.quem === 'dois' && Number.isSafeInteger(g.vp1) ? { vp1: Math.round((g.vp1 * v) / g.valor) } : {});
+  const novas = partes.map((p) => ({ ...base, ...p, ...vp(p.valor), parte: g.parte || id }));
+  const ficou = { ...g, valor: resto, ...(g.parte ? {} : { tot: tot ?? g.valor }), ...(g.quem === 'dois' && Number.isSafeInteger(g.vp1) ? { vp1: g.vp1 - novas.reduce((a, n) => a + n.vp1, 0) } : {}) }; delete ficou.u;
+  return [ficou, ...novas];
+}
 /** O que um conjunto de dados recebido mudaria no painel, já completado com o que existe. Nada é gravado aqui.
  *  estrito (caixa de entrada): o que foi apagado no painel continua apagado e o resultado precisa estar completo. */
 export function planejaEntrada(dados, novo, estrito) {
-  const p = { regs: [], novos: [], alterados: [], retirados: [], repetidas: [], mantidos: [] };
-  const usados = new Set(), meus = Object.entries(dados.itens).filter(([id, g]) => g.k === 'gasto' && !g.x && !(id in novo));
+  const p = { regs: [], novos: [], alterados: [], retirados: [], repetidas: [], duvidas: [], mantidos: [] };
+  const meus = Object.entries(dados.itens).filter(([id, g]) => g.k === 'gasto' && !g.x && !(id in novo)).map(([, g]) => g);
+  const chegam = Object.entries(novo).filter(([id, r]) => r.k === 'gasto' && !r.x && r.desc && (!dados.itens[id] || dados.itens[id].x)), vistos = cruza(meus, chegam.map(([, r]) => r)), ja = new Map(chegam.map(([id], i) => [id, vistos.get(i)]));
   const limpa = ({ u, ...r }) => JSON.stringify(Object.entries(r).filter(([, v]) => v !== undefined).sort(([a], [b]) => (a < b ? -1 : 1)));
   for (const [id, r] of Object.entries(novo)) {
     const a = dados.itens[id];
     if (a?.k === 'selado' && !a.x) { p.mantidos.push([id, r]); continue; } // detalhe trancado que esta senha não abre
     if (r.x) { if (a && !a.x) { if (r.k === 'gasto' && a.cartao && a.dono !== 'aberto') p.mantidos.push([id, a]); else { p.regs.push({ id, k: a.k, x: true }); p.retirados.push([id, a]); } } else if (!a && !estrito) p.regs.push({ id, k: r.k, x: true }); continue; }
-    if (a && ((estrito && a.x) || (r.k === 'gasto' && r.cartao && (a.x || a.dono !== 'aberto')))) { p.mantidos.push([id, a.x ? r : a]); continue; }
+    if (a && ((estrito && a.x) || (r.k === 'gasto' && r.cartao && (a.x || a.tot !== undefined || a.dono !== 'aberto')))) { p.mantidos.push([id, a.x ? r : a]); continue; }
     const base = a?.x ? {} : a || {};
     if (base.k && base.k !== r.k) throw new Error('formato');
     const d = { ...base, ...(base.quem === 'dois' && 'valor' in r && r.valor !== base.valor ? { quem: null, vp1: undefined } : {}), ...r }; delete d.u;
     if (estrito) confereRegistro(d);
-    if (r.k === 'gasto' && !base.k && r.desc) {
-      const igual = meus.find(([gid, g]) => !usados.has(gid) && mesmaCompra(g, r));
-      if (igual) { usados.add(igual[0]); p.repetidas.push([id, r]); continue; }
-    }
+    if (!base.k && ja.get(id)) { if (ja.get(id).certeza) p.repetidas.push([id, r]); else p.duvidas.push([id, { ...d, id }, ja.get(id).g]); continue; }
     if (base.k && limpa(base) === limpa(d)) continue;
     p.regs.push({ ...d, id });
     if (base.k) p.alterados.push([id, base, d]); else p.novos.push([id, d]);

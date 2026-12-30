@@ -177,3 +177,23 @@ test('compras parecidas: mesmo lugar com nomes diferentes', () => {
   for (const [a, b] of [['LOJA A', 'LOJA B'], ['IFD*PIZZARIA UM', 'IFD*PIZZARIA DOIS'], ['99', '88'], ['RAIO', 'RAIOLA MODAS']]) assert.ok(!C.similar(a, b), a);
   assert.ok(C.lojaGenerica('APPLE.COM/BILL')); assert.ok(!C.lojaGenerica('IFD*PIZZARIA UM'));
 });
+test('sobreposição: conta ocorrências, separa certeza de dúvida e respeita compras iguais de verdade', () => {
+  const x = (data, valor, desc, forma) => ({ k: 'gasto', dono: 'aberto', cat: 'Outros', data, valor, desc, forma });
+  const ex = [x('2026-10-16', 1700, 'Estacionamento Modelo', 'Cartão A'), x('2026-10-16', 1700, 'Estacionamento Modelo', 'Cartão A'), x('2026-10-20', 5000, 'Mercado Central', 'Cartão A'), { ...x('2026-12-21', 900, 'Farmácia Nome Grande', 'Cartão A'), orig: '2026-11-02' }];
+  const nv = [x('2026-10-16', 1700, 'ESTACIONAMENTO MODELO', 'Cartão A'), x('2026-10-16', 1700, 'Estacionamento Modelo', 'Cartão A'), x('2026-10-16', 1700, 'Estacionamento Modelo', 'Cartão A'), x('2026-10-22', 5000, 'Cappta *Mercado Central', 'Conta'), x('2026-10-23', 5000, 'Mercado Central', 'Conta'), x('2026-11-02', 900, 'Farmácia Nome Grande', 'Cartão A'), x('2026-10-17', 1700, 'Estacionamento Modelo', 'Cartão A')];
+  const m = C.cruza(ex, nv); assert.deepEqual([0, 1, 2, 3, 4, 5, 6].map((i) => m.get(i)?.certeza ?? null), [true, true, null, false, null, true, null]);
+  const p = C.planejaEntrada({ itens: Object.fromEntries(ex.map((g, i) => [`e${i}`, g])) }, Object.fromEntries(nv.map((g, i) => [`n${i}`, g])), true);
+  assert.deepEqual([p.repetidas.length, p.duvidas.length, p.novos.length], [3, 1, 3]); assert.equal(p.duvidas[0][0], 'n3');
+  // o mesmo envio outra vez, com outros códigos: nada novo
+  const tudo = { itens: Object.fromEntries(p.regs.map(({ id, ...g }) => [id, g]).concat(ex.map((g, i) => [`e${i}`, g]))) };
+  assert.equal(C.planejaEntrada(tudo, Object.fromEntries(p.regs.map(({ id, ...g }, i) => [`z${i}`, g])), true).regs.length, 0);
+});
+test('compra dividida: soma igual, e a original ainda é reconhecida quando o extrato volta', () => {
+  const g = { id: 'a', k: 'gasto', dono: 'aberto', cat: 'Outros', data: '2026-10-13', valor: 10000, desc: 'Loja Grande', cartao: true, quem: 'dois', vp1: 3333 };
+  assert.equal(C.divide(g, [{ valor: 10000 }]), null); assert.equal(C.divide(g, [{ valor: -5 }]), null);
+  const [m, p1, p2] = C.divide(g, [{ valor: 2500, dono: 'casal', cat: 'Alimentação' }, { valor: 1501 }]);
+  assert.equal(m.valor + p1.valor + p2.valor, 10000); assert.equal(m.vp1 + p1.vp1 + p2.vp1, 3333); assert.deepEqual([m.tot, p1.tot, p1.parte, p1.id], [10000, undefined, 'a', undefined]);
+  const dados = { itens: { a: m, b: p1, c: p2 } }, { id, ...novo } = g;
+  assert.equal(C.planejaEntrada(dados, { z: novo }, true).repetidas.length, 1); assert.equal(C.planejaEntrada(dados, { a: novo }, true).mantidos.length, 1);
+  assert.equal(C.divide(m, [{ valor: 99 }])[0].tot, 10000);
+});

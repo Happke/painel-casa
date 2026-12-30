@@ -28,3 +28,7 @@ test('juros, multa, rotativo e parcelamento da fatura não são compras', () => 
   const t = ['Juros de mora', 'Multa por atraso', 'IOF de financiamento', 'Crédito rotativo', 'Parcelamento de fatura', 'Pagamento', 'Encargos', 'Anuidade', 'LOJA MODELO'].map((d) => `28/12/2026;10:00;${d};R$ 10,00;FULANO;0000;;`).join('\n');
   assert.deepEqual(interpretar(t, { hoje: '2026-12-30' }).itens.filter((i) => i.marcar).map((i) => i.desc), ['LOJA MODELO']);
 });
+test('extrato de conta: separa gasto de dinheiro que só muda de lugar', () => {
+  const t = '\ufeffdata,hora,tipo,"origem / destino",valor,"forma de pagamento"\n2026-10-03,10:00,"Pix enviado","FULANO DE TAL","−R$ 1.010,50","Com saldo"\n2026-10-03,10:01,"Pagamento realizado","Fatura Banco Card","−R$ 20,00","Com saldo"\n2026-10-03,10:02,"Pix recebido","FULANO DE TAL","+R$ 5,00",\n2026-10-03,10:03,"Guardado no cofrinho","Compra no crédito de R$ 7.00 em Loja","−R$ 3,00","Com saldo"\n2026-10-03,10:04,"Pagamento realizado",Escola,"−R$ 8,00","Com saldo"\n';
+  const r = interpretar(t, { hoje: '2026-10-05' }); assert.equal(r.tipo, 'extrato'); assert.deepEqual(r.itens.map((i) => [i.valor, i.marcar]), [[101050, true], [2000, false], [-500, false], [300, false], [800, true]]); assert.ok(r.itens[1].motivo && !r.itens[0].motivo); assert.equal(r.itens[4].desc, 'Escola');
+});
