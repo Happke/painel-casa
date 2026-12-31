@@ -1,8 +1,8 @@
-import * as C from './calc.js?v=37';
-import * as K from './cofre.js?v=37';
-import * as R from './reserva.js?v=37';
-import { origem, lerNuvem, gravarNuvem, codigoDe, linkPessoal } from './nuvem.js?v=37';
-import { interpretar, sugerirCategoria, textoDoArquivo } from './leitura.js?v=37';
+import * as C from './calc.js?v=38';
+import * as K from './cofre.js?v=38';
+import * as R from './reserva.js?v=38';
+import { origem, lerNuvem, gravarNuvem, codigoDe, linkPessoal } from './nuvem.js?v=38';
+import { interpretar, sugerirCategoria, textoDoArquivo } from './leitura.js?v=38';
 
 const { reais, lerValor, lista } = C;
 const TRANCA_MIN = 15;
@@ -525,7 +525,8 @@ function folhaVariaveis(R, hoje) {
       if (ab && !corpo.childNodes.length) corpo.append(...[c.total > 0 ? h('div', { class: 'pz' }, pizza(c.fracao, 'vm', 'vd', `${c.cat}: gasto ${rs(c.feito)} de ${rs(c.total)}`), h('div', {}, leg('vm', 'Já gasto', c.feito), c.passou ? h('p', { class: 'passou' }, h('strong', {}, `↑ Passou ${rs(c.passou)} da média`)) : leg('vd', 'Ainda cabe na média', c.resta), h('p', { class: 'peq leve' }, `Média do mês: ${rs(c.total)}`))) : h('p', { class: 'peq leve' }, c.estado === 'regular' ? 'Pagamento regular com previsão própria nas contas do ciclo, por isso não usa média.' : 'Esta categoria não tem média do mês, então não há pizza para comparar.'),
         c.pontual !== 0 && c.total > 0 && h('p', { class: 'peq leve' }, `Os pontuais (${rs(c.pontual)}) ficam fora desta pizza, porque não entram na média.`),
         ...c.gastos.map((g) => h('button', { class: `item borda${corDe(g.item)}`, onclick: () => formGasto(comId(g.item)) }, h('span', {}, g.item.desc, sinalDe(g.item), h('small', {}, `${curta(g.data)} · ${selo(g.item, g.reg)}${g.item.regular ? ' · regular' : g.item.pontual ? ' · pontual' : ''}`)), h('span', { class: 'num' }, rs(g.parte)))),
-        !c.gastos.length && h('p', { class: 'peq leve' }, 'Nenhum gasto lançado neste ciclo.')].filter(Boolean));
+        !c.gastos.length && h('p', { class: 'peq leve' }, 'Nenhum gasto lançado neste ciclo.'),
+        ...c.idas.map((i) => { const prox = i.datas.filter((d) => d > hoje), n = String(Math.round(i.porMes * 10) / 10).replace('.', ','); return h('p', { class: 'peq' }, h('strong', {}, `${i.desc}${c.idas.length > 1 || i.dono !== T.visao ? `, ${i.dono === 'casal' ? 'do casal' : `de ${nomeDono(i.dono)}`}` : ''}: `), `cerca de ${n} ${n === '1' ? 'ida' : 'idas'} por mês, ${rs(i.valor)} cada. ${acabou ? '' : prox.length ? `Próximas previstas: ${prox.map(curta).join(', ')}.` : 'Nenhuma outra prevista neste ciclo.'}`); })].filter(Boolean));
     };
     mostra(); return h('div', { class: 'catg' }, bt, corpo);
   };
@@ -699,6 +700,7 @@ function abreDia(data) {
   const gs = R.gastos.filter((g) => g.data === data);
   const dlg = dialogo(longa(data), h('div', {}, h('p', {}, d.concretizado ? `Gasto: ${reais(d.gasto)}. ` : `Previsão: ${reais(d.previsto)}${d.gasto ? `, com ${reais(d.gasto)} já lançados` : ''}. `, `Limite do dia: ${reais(Math.max(0, d.limite))}. `, h('strong', {}, `${SINAL[d.cor][0]} ${SINAL[d.cor][1]}`)),
     gs.map((g) => h('button', { class: `item borda${corDe(g.item)}`, onclick: () => { dlg.close(); formGasto(comId(g.item)); } }, h('span', {}, g.item.desc, sinalDe(g.item), h('small', {}, `${g.item.cat} · ${selo(g.item, g.reg)}`)), h('span', { class: 'num' }, reais(g.parte)))),
+    !d.concretizado && d.idas.length > 0 && h('p', { class: 'peq' }, `A previsão inclui ${d.idas.map((i) => `${i.desc.toLowerCase()} (${reais(i.valor)})`).join(' e ')}, pela frequência das últimas idas.`),
     d.contas.length > 0 && h('p', { class: 'grupo' }, 'Contas fixas do dia'), d.contas.map((f) => h('div', { class: 'item' }, h('span', {}, f.item.desc, h('small', {}, f.real !== null ? 'paga' : 'prevista')), h('span', { class: 'num' }, reais(f.parte)))),
     h('div', { class: 'fim' }, h('button', { onclick: () => dlg.close() }, 'Fechar'),
       data <= hoje && (fechado || !d.concretizado) && h('button', { onclick: () => { dlg.close(); if (fechado) apaga(idDoDia(data)); else fechaDia(data); } }, fechado ? 'Reabrir o dia' : gs.length ? 'Fechar o dia' : 'Dia sem gasto'),
