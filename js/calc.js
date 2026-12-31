@@ -382,6 +382,9 @@ export function calcular(dados, { visao, dataRef, filtro = 'tudo', hoje }) {
     return { data: d, concretizado: false, gasto, previsto, limite: Math.round(limiteAtual), cor: cor(previsto, limiteAtual, cfg.tolerancia), contas, idas: naData.get(d) || [], atrasadoLancar: d < hoje };
   });
 
+  const bolsos = new Map(), bolso = (dono, cat) => { const ch = `${dono}|${cat}`; if (!bolsos.has(ch)) bolsos.set(ch, { dono, cat, media: 0, real: 0 }); return bolsos.get(ch); };
+  for (const m of medsF) bolso(m.dono, m.cat).media += m.media;
+  for (const g of gastosF) if (!g.item.pontual) bolso(g.dono, g.item.cat).real += g.parte;
   const previstoRestante = Math.round(calendario.filter((d) => !d.concretizado).reduce((t, d) => t + Math.max(mediaDia + idaDe(d.data) - d.gasto, 0), 0));
   const cats = new Map();
   const pegaCat = (c) => { if (!cats.has(c)) cats.set(c, { cat: c, media: 0, real: 0, pontual: 0 }); return cats.get(c); };
@@ -389,7 +392,7 @@ export function calcular(dados, { visao, dataRef, filtro = 'tudo', hoje }) {
   for (const g of gastosF) { const c = pegaCat(g.item.cat); c.real += g.parte; if (g.item.pontual) c.pontual += g.parte; }
 
   return {
-    cfg, ciclo, receitas, descontos, fixas, gastos: gastosF, calendario, idas,
+    cfg, ciclo, receitas, descontos, fixas, gastos: gastosF, calendario, idas, visao, bolsos: [...bolsos.values()], mediaDiaExata: mediaDia,
     fixasF: fixas.filter((f) => passaFiltro(f.item.dono, filtro)),
     totais: {
       receita: totReceita, descontos: totDescontos, liquido, fixas: totFixas, disponivel, disponivelF,
@@ -478,13 +481,58 @@ export function impedeRessarc(dados, d, p) {
   if (p.sit !== 'apedir' && l.limite !== null && p.valor > l.livre) return { motivo: 'limite', cabe: l.livre };
   return null;
 }
+/** Tipos de gasto que não cedem dinheiro para cobrir um pontual, salvo se a pessoa mudar em Ajustes (config `cedem`: { tipo: true | false }). */
+const semAcento = (t) => String(t).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase(), DESLOCA = /transporte|viage|passage|onibus|combusti|carro|veiculo/;
+const PROTEGIDO = /moradia|aluguel|saude|familia|faxin|reserva|educa|divida|assinatura|outros/;
+export const podeCeder = (cat, cfg) => cfg.cedem?.[cat] ?? !PROTEGIDO.test(semAcento(cat));
+/** O pontual que não precisa de cobertura: já tem previsão própria nas contas, é devolução, ou a pessoa disse para não compensar (`cede`: []). */
+const compensavel = (g) => g.item.pontual && g.parte > 0 && !g.item.regular && !/previsão própria/.test(g.item.motP || '') && !(Array.isArray(g.item.cede) && !g.item.cede.length);
+/** De onde sai cada gasto pontual: do que resta no gasto que ele substituiu e no mesmo tipo; depois, dos outros tipos, em proporção. Ou só dos tipos escolhidos no gasto (`cede`).
+ *  O individual sai do orçamento do dono. O do casal sai primeiro do orçamento do casal e, se faltar, do de quem pagou. O que não couber fica em `falta`. */
+export function remanejo(R) {
+  const bolsos = R.bolsos.map((b) => ({ ...b, resta: Math.max(0, b.media - b.real) })), porTipo = new Map(), itens = [];
+  const tipo = (c) => { if (!porTipo.has(c)) porTipo.set(c, { cat: c, restava: bolsos.filter((b) => b.cat === c).reduce((t, b) => t + b.resta, 0), cede: 0, recebe: 0 }); return porTipo.get(c); };
+  for (const b of bolsos) tipo(b.cat);
+  const tira = (falta, dono, serve, sai) => {
+    const l = bolsos.filter((b) => b.dono === dono && b.resta > 0 && serve(b.cat)), soma = l.reduce((t, b) => t + b.resta, 0), usa = Math.min(falta, soma); if (!usa) return falta;
+    const q = l.map((b) => ({ b, v: Math.floor((usa * b.resta) / soma) })); let sobra = usa - q.reduce((t, x) => t + x.v, 0);
+    for (const x of q) { const mais = Math.min(sobra, x.b.resta - x.v); x.v += mais; sobra -= mais; x.b.resta -= x.v; tipo(x.b.cat).cede += x.v; if (x.v) sai.set(x.b.cat, (sai.get(x.b.cat) || 0) + x.v); }
+    return falta - usa;
+  };
+  const alvo = R.gastos.filter(compensavel).sort((a, b) => !!b.item.cede - !!a.item.cede || (a.data < b.data ? -1 : a.data > b.data ? 1 : 0));
+  for (const g of alvo) {
+    const p1 = g.dono !== 'casal' ? null : R.visao === 'nos' ? pagoPorP1(g.valor, g.item) ?? regraP1(g.valor, g.item, R.cfg) : R.visao === 'p1' ? g.parte : 0;
+    itens.push({ g, sai: new Map(), partes: (p1 === null ? [[[g.dono], g.parte]] : [[['casal', 'p1'], p1], [['casal', 'p2'], g.parte - p1]]).filter(([, v]) => v > 0).map(([donos, falta]) => ({ donos, falta })) });
+  }
+  // Primeiro, em todos, o gasto que o pontual substituiu (o carro no lugar do ônibus) e o do mesmo tipo; só o que faltar se divide entre os outros.
+  const cede = (c) => podeCeder(c, R.cfg), passa = (serve, quais) => { for (const i of itens) if (quais(i)) for (const p of i.partes) for (const q of p.donos) p.falta = tira(p.falta, q, (c) => serve(c, i.g), i.sai); };
+  const livre = (i) => !i.g.item.cede;
+  passa((c, g) => g.item.cede.includes(c), (i) => !livre(i));
+  passa((c, g) => c !== g.item.cat && DESLOCA.test(semAcento(c)) && DESLOCA.test(semAcento(g.item.cat)) && cede(c), livre);
+  passa((c, g) => c === g.item.cat && cede(c), livre);
+  passa(cede, livre);
+  for (const i of itens) { i.falta = i.partes.reduce((t, p) => t + p.falta, 0); i.cede = [...i.sai].map(([cat, valor]) => ({ cat, valor })).sort((a, b) => b.valor - a.valor); tipo(i.g.item.cat).recebe += i.g.parte - i.falta; }
+  const soma = (f) => itens.reduce((t, i) => t + f(i), 0);
+  return { itens, tipos: [...porTipo.values()], total: soma((i) => i.g.parte), falta: soma((i) => i.falta), coberto: soma((i) => i.g.parte - i.falta) };
+}
+/** A mesma visão com os remanejamentos: o total estimado não muda; quem cedeu fica com menos e a previsão dos próximos dias cai na mesma medida. O limite diário não muda, e o original não é tocado. */
+export function comRemanejo(R) {
+  const M = remanejo(R), base = R.mediaDiaExata, ida = (d) => (d.idas || []).reduce((t, i) => t + i.valor, 0), prev = (d) => Math.max(base + ida(d) - d.gasto, 0), flex = (d) => Math.max(prev(d) - ida(d), 0);
+  const abertos = R.calendario.filter((d) => !d.concretizado), tot = abertos.reduce((t, d) => t + flex(d), 0), k = tot > 0 ? Math.max(0, 1 - M.coberto / tot) : 1;
+  const calendario = R.calendario.map((d) => { if (d.concretizado) return d; const previsto = Math.round(d.gasto + prev(d) - flex(d) * (1 - k)); return { ...d, previsto, cor: cor(previsto, d.limite, R.cfg.tolerancia) }; });
+  const previstoRestante = R.totais.previstoRestante - Math.round(tot * (1 - k)), extra = R.totais.previstoRestante - previstoRestante, cats = new Map(R.categorias.map((c) => [c.cat, { ...c }]));
+  for (const t of M.tipos) { const c = cats.get(t.cat); if (c) Object.assign(c, { media: c.media - t.cede + t.recebe, cedeu: t.cede, recebeu: t.recebe }); }
+  for (const { g } of M.itens) cats.get(g.item.cat).pontual -= g.parte;
+  return { ...R, remanejo: M, calendario, categorias: [...cats.values()].sort((a, b) => Math.max(b.media, b.real) - Math.max(a.media, a.real)),
+    totais: { ...R.totais, previstoRestante, mediaDia: Math.round(base * k), mediaAntes: R.totais.mediaDia, saldoAntes: R.totais.saldo, projecao: R.totais.projecao - extra, saldo: R.totais.saldo + extra } };
+}
 /** Quadro das variáveis: realizado x média (sem os pontuais), gasto total x o que cabe no ciclo, e a situação de cada categoria com os gastos que a formam. */
 export function quadroVariaveis(R) {
   const compara = (feito, total) => ({ feito, total, resta: Math.max(0, total - feito), passou: Math.max(0, feito - total), pct: total > 0 ? Math.round((feito / total) * 100) : null, fracao: total > 0 ? Math.min(1, Math.max(0, feito / total)) : feito > 0 || total < 0 ? 1 : 0 });
   const cats = R.categorias.filter((c) => c.media || c.real || c.pontual).map((c) => {
     const x = compara(c.real - c.pontual, c.media);
     const estado = c.media > 0 ? (x.passou ? 'passou' : x.pct >= 90 ? 'perto' : 'dentro') : x.feito ? 'semmedia' : 'pontual', gastos = R.gastos.filter((g) => g.item.cat === c.cat).sort((a, b) => (a.data < b.data ? 1 : -1));
-    return { cat: c.cat, ...x, idas: (R.idas || []).filter((i) => i.cat === c.cat), pontual: c.pontual, estado: estado === 'pontual' && gastos.length && gastos.every((g) => g.item.regular) ? 'regular' : estado, gastos };
+    return { cat: c.cat, ...x, cedeu: c.cedeu || 0, recebeu: c.recebeu || 0, idas: (R.idas || []).filter((i) => i.cat === c.cat), pontual: c.pontual, estado: estado === 'pontual' && gastos.length && gastos.every((g) => g.item.regular) ? 'regular' : estado, gastos };
   });
   const pontual = R.categorias.reduce((a, c) => a + c.pontual, 0);
   return { estimado: compara(R.totais.real - pontual, R.totais.media), orcamento: compara(R.totais.real, R.totais.disponivelF), pontual, cats };

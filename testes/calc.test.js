@@ -403,3 +403,29 @@ test('gasto em idas: previsto nas datas prováveis, e não um pouco por dia', ()
   assert.equal(r.totais.mediaDia, 100); assert.equal(r.calendario.find((x) => x.data === '2027-01-12').previsto, 100); assert.equal(r.calendario.find((x) => x.data === '2027-01-13').previsto, 1350);
   const seg = C.calcular(dados({ idas }), { visao: 'p1', dataRef: '2027-02-01', hoje: '2026-12-31' }).idas[0].datas; assert.equal(seg.length, 2);
 });
+
+test('remanejo: o pontual sai do que resta nos outros tipos, o total estimado não muda e o original fica intacto', () => {
+  const med = (cat, valor, dono = 'p1') => ({ k: 'media', u: 1, dono, cat, valor, meses: 1 }), H = '2026-12-31', pt = (o) => ({ ...g('2026-12-25', 30000, 'p1', 'Festa'), pontual: true, ...o });
+  const D = (o, cfg, mais = {}) => base({ r: rec(400000), a: med('Alimentação', 60000), b: med('Lazer', 20000), c: med('Moradia', 50000), f: g('2026-12-22', 10000, 'p1', 'Alimentação'), z: pt(o), ...mais }, cfg);
+  const ve = (d, visao = 'p1') => { const R = C.calcular(d, { visao, dataRef: H, hoje: H }), a = JSON.stringify(R), X = C.comRemanejo(R); assert.equal(JSON.stringify(R), a); assert.equal(X.categorias.reduce((t, c) => t + c.media, 0) + X.remanejo.falta, R.totais.media + X.remanejo.falta); return [R, X, X.remanejo]; };
+  const cede = (M) => Object.fromEntries(M.tipos.filter((t) => t.cede).map((t) => [t.cat, t.cede]));
+  let [R, X, M] = ve(D()); // restam 500 e 200; moradia é protegida
+  assert.equal(M.falta, 0); assert.equal(M.coberto, 30000); assert.deepEqual(cede(M), { Alimentação: 21429, Lazer: 8571 });
+  assert.ok(Math.abs(X.totais.saldo - R.totais.saldo - 30000) <= 1); assert.equal(X.totais.limiteHoje, R.totais.limiteHoje); assert.ok(X.totais.mediaDia < R.totais.mediaDia);
+  const festa = X.categorias.find((c) => c.cat === 'Festa'); assert.equal(festa.media, 30000); assert.equal(festa.pontual, 0);
+  [, , M] = ve(D({ cede: ['Lazer'] })); assert.deepEqual(cede(M), { Lazer: 20000 }); assert.equal(M.falta, 10000);
+  [, , M] = ve(D({ cede: ['Moradia', 'Lazer'] })); assert.equal(M.falta, 0); assert.ok(cede(M).Moradia > 0);
+  [, , M] = ve(D({ cede: [] })); assert.equal(M.itens.length, 0);
+  [, , M] = ve(D({ regular: true })); assert.equal(M.itens.length, 0);
+  [, , M] = ve(D({ valor: 100000 })); assert.equal(M.coberto, 70000); assert.equal(M.falta, 30000);
+  [, , M] = ve(D({}, { cedem: { Lazer: false } })); assert.deepEqual(cede(M), { Alimentação: 30000 });
+  // do casal: primeiro o orçamento do casal, depois o de quem pagou; nunca o do outro
+  const casal = { dono: 'casal', quem: 'p1' }, mais = { q: med('Lazer', 10000, 'casal'), o: med('Alimentação', 90000, 'p2') };
+  [, , M] = ve(D(casal, {}, mais), 'nos'); assert.equal(M.falta, 0); assert.equal(M.tipos.reduce((t, x) => t + x.cede, 0), 30000);
+  [, , M] = ve(D({ ...casal, valor: 90000 }, {}, mais), 'nos'); assert.equal(M.falta, 10000);
+  // o carro alugado sai primeiro do ônibus que não foi usado, mesmo sendo do casal; depois do próprio tipo; por fim, dos outros
+  const vi = { ...casal, cat: 'Transporte e viagens' }, on = { v: med('Passagens de ônibus', 12000), w: med('Transporte e viagens', 8000) };
+  [, , M] = ve(D({ ...vi, valor: 10000 }, {}, on)); assert.deepEqual(cede(M), { 'Passagens de ônibus': 10000 });
+  [, , M] = ve(D({ ...vi, valor: 18000 }, {}, on)); assert.deepEqual(cede(M), { 'Passagens de ônibus': 12000, 'Transporte e viagens': 6000 });
+  [, , M] = ve(D({ ...vi, valor: 27000 }, {}, on)); assert.equal(cede(M)['Alimentação'] + cede(M).Lazer, 7000);
+});
