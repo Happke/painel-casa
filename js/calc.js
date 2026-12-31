@@ -219,7 +219,7 @@ export function medias(dados, visao, ciclo, hoje) {
   const mapa = new Map(), mesesCat = new Map();
   const pega = (i) => {
     const { cat, dono } = i, local = (dono === 'casal' && i.local) || null, suporta = (dono === 'casal' ? i.suporta ?? (local === 'l3' ? pctRegra(i, cfg) : null) : null) ?? null, ch = JSON.stringify([dono, cat, local, suporta]);
-    if (!mapa.has(ch)) mapa.set(ch, { cat, dono, local, suporta, base: 0, real: 0, meses: 0, temBase: false, de: null });
+    if (!mapa.has(ch)) mapa.set(ch, { cat, dono, local, suporta, base: 0, real: 0, meses: 0, temBase: false, de: null, idas: new Map(), ultima: new Map() });
     return mapa.get(ch);
   };
   for (const m of vivos(dados, 'media')) {
@@ -231,8 +231,24 @@ export function medias(dados, visao, ciclo, hoje) {
   const grupo = (e) => `${e.dono}|${e.cat}`;
   for (const e of mapa.values()) if (!e.de) mesesCat.set(grupo(e), Math.max(mesesCat.get(grupo(e)) || 0, e.meses));
   const contam = (e) => (e.de ? anteriores.filter((c) => c.fim >= e.de) : anteriores);
-  for (const g of gastos) if (!g.pontual && anteriores.some((c) => g.data >= c.ini && g.data <= c.fim)) { const e = pega({ ...g, dono: donoNaConta(g) }); if (contam(e).some((c) => g.data >= c.ini && g.data <= c.fim)) e.real += g.valor; }
-  return [...mapa.values()].map((e) => { const n = contam(e).length, meses = e.de ? e.meses : mesesCat.get(grupo(e)) || 0; return { cat: e.cat, dono: e.dono, local: e.local, suporta: e.suporta, ciclosReais: n, media: e.fixo ? e.base : Math.round((e.base * meses + e.real) / Math.max(1, meses + n)) }; });
+  const daIda = (g) => (cfg.idas?.length ? regraDeNome(cfg.idas, g.desc)?.desc : null);
+  for (const g of gastos) if (!g.pontual && anteriores.some((c) => g.data >= c.ini && g.data <= c.fim)) {
+    const e = pega({ ...g, dono: donoNaConta(g) }); if (!contam(e).some((c) => g.data >= c.ini && g.data <= c.fim)) continue;
+    e.real += g.valor; const n = daIda(g); if (!n) continue;
+    if (!e.idas.has(n)) e.idas.set(n, { dias: new Set(), soma: 0 }); e.idas.get(n).dias.add(g.data); e.idas.get(n).soma += g.valor;
+  }
+  if (cfg.idas?.length) for (const g of gastos) { const n = g.data <= hoje && daIda(g); if (n) { const e = pega({ ...g, dono: donoNaConta(g) }); if (!(e.ultima.get(n) > g.data)) e.ultima.set(n, g.data); } }
+  return [...mapa.values()].map((e) => { const n = contam(e).length, meses = e.de ? e.meses : mesesCat.get(grupo(e)) || 0; return { cat: e.cat, dono: e.dono, local: e.local, suporta: e.suporta, ciclosReais: n, idas: e.fixo ? [] : idasDe(e, Math.max(1, meses + n)), media: e.fixo ? e.base : Math.round((e.base * meses + e.real) / Math.max(1, meses + n)) }; });
+}
+
+/** Gastos que acontecem em idas (config `idas`: [{ desc, nomes }]), como a lavanderia: quantas por mês, o valor de cada uma e a última.
+ *  O valor mensal continua dentro da média da categoria; só deixa de ser espalhado um pouco por dia. */
+const idasDe = (e, meses) => [...e.idas].filter(([, i]) => i.soma > 0).map(([desc, i]) => ({ desc, porMes: i.dias.size / meses, valor: Math.round(i.soma / i.dias.size), mensal: i.soma / meses, ultima: e.ultima.get(desc) }));
+/** Datas previstas das próximas idas: a partir da última, no intervalo médio, dentro do ciclo. */
+export function proximasIdas(ida, ciclo, diasMes) {
+  const l = [], passo = diasMes / ida.porMes;
+  for (let k = 1; k < 5000; k++) { const d = somaDias(ida.ultima, Math.max(k, Math.round(k * passo))); if (d > ciclo.fim) break; if (d >= ciclo.ini) l.push(d); }
+  return l;
 }
 
 export function cor(gasto, limite, tolerancia) {
@@ -340,7 +356,10 @@ export function calcular(dados, { visao, dataRef, filtro = 'tudo', hoje }) {
   const dias = diasDoCiclo(ciclo);
   const abertos = dias.filter((d) => !feito(d));
   const realF = soma(gastosF);
-  const mediaDia = mediaF / ciclo.reg.n; // média mensal por dia de um mês comum: ciclo esticado prevê mais dias de gasto
+  const idas = medsF.flatMap((m) => m.idas.map((i) => ({ ...i, cat: m.cat, dono: m.dono, valor: parte(i.valor, m), mensal: parte(Math.round(i.mensal), m), datas: proximasIdas(i, ciclo, ciclo.reg.n) }))).filter((i) => i.valor > 0);
+  const naData = new Map(); for (const i of idas) for (const d of i.datas) { if (!naData.has(d)) naData.set(d, []); naData.get(d).push(i); }
+  const idaDe = (d) => (naData.get(d) || []).reduce((t, i) => t + i.valor, 0);
+  const mediaDia = (mediaF - idas.reduce((t, i) => t + i.mensal, 0)) / ciclo.reg.n; // média mensal por dia de um mês comum: ciclo esticado prevê mais dias de gasto
   // Dia aberto com gasto parcial (hoje, por exemplo): vale o limite calculado antes dele.
   // Dias ainda vazios repartem o que restar depois desses gastos.
   const parciais = abertos.filter((d) => porDia.get(d));
@@ -358,19 +377,19 @@ export function calcular(dados, { visao, dataRef, filtro = 'tudo', hoje }) {
       gastoAntes += gasto; feitosAntes++;
       return { data: d, concretizado: true, gasto, limite: Math.round(limite), cor: cor(gasto, limite, cfg.tolerancia), contas };
     }
-    const previsto = Math.max(Math.round(mediaDia), gasto);
+    const previsto = Math.max(Math.round(mediaDia + idaDe(d)), gasto);
     const limiteAtual = gasto ? limiteParcial : limiteVazio;
-    return { data: d, concretizado: false, gasto, previsto, limite: Math.round(limiteAtual), cor: cor(previsto, limiteAtual, cfg.tolerancia), contas, atrasadoLancar: d < hoje };
+    return { data: d, concretizado: false, gasto, previsto, limite: Math.round(limiteAtual), cor: cor(previsto, limiteAtual, cfg.tolerancia), contas, idas: naData.get(d) || [], atrasadoLancar: d < hoje };
   });
 
-  const previstoRestante = Math.round(calendario.filter((d) => !d.concretizado).reduce((t, d) => t + Math.max(mediaDia - d.gasto, 0), 0));
+  const previstoRestante = Math.round(calendario.filter((d) => !d.concretizado).reduce((t, d) => t + Math.max(mediaDia + idaDe(d.data) - d.gasto, 0), 0));
   const cats = new Map();
   const pegaCat = (c) => { if (!cats.has(c)) cats.set(c, { cat: c, media: 0, real: 0, pontual: 0 }); return cats.get(c); };
   for (const m of medsF) pegaCat(m.cat).media += m.media;
   for (const g of gastosF) { const c = pegaCat(g.item.cat); c.real += g.parte; if (g.item.pontual) c.pontual += g.parte; }
 
   return {
-    cfg, ciclo, receitas, descontos, fixas, gastos: gastosF, calendario,
+    cfg, ciclo, receitas, descontos, fixas, gastos: gastosF, calendario, idas,
     fixasF: fixas.filter((f) => passaFiltro(f.item.dono, filtro)),
     totais: {
       receita: totReceita, descontos: totDescontos, liquido, fixas: totFixas, disponivel, disponivelF,
@@ -465,7 +484,7 @@ export function quadroVariaveis(R) {
   const cats = R.categorias.filter((c) => c.media || c.real || c.pontual).map((c) => {
     const x = compara(c.real - c.pontual, c.media);
     const estado = c.media > 0 ? (x.passou ? 'passou' : x.pct >= 90 ? 'perto' : 'dentro') : x.feito ? 'semmedia' : 'pontual', gastos = R.gastos.filter((g) => g.item.cat === c.cat).sort((a, b) => (a.data < b.data ? 1 : -1));
-    return { cat: c.cat, ...x, pontual: c.pontual, estado: estado === 'pontual' && gastos.length && gastos.every((g) => g.item.regular) ? 'regular' : estado, gastos };
+    return { cat: c.cat, ...x, idas: (R.idas || []).filter((i) => i.cat === c.cat), pontual: c.pontual, estado: estado === 'pontual' && gastos.length && gastos.every((g) => g.item.regular) ? 'regular' : estado, gastos };
   });
   const pontual = R.categorias.reduce((a, c) => a + c.pontual, 0);
   return { estimado: compara(R.totais.real - pontual, R.totais.media), orcamento: compara(R.totais.real, R.totais.disponivelF), pontual, cats };

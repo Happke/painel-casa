@@ -391,3 +391,15 @@ test('despesa de um descontada na folha do outro: aparece em quem pagou e não m
   const r = C.resumoCasal({ itens: com }, { dataRef: '2030-01-15', hoje: '2030-01-15' }), r0 = C.resumoCasal({ itens: b }, { dataRef: '2030-01-15', hoje: '2030-01-15' });
   assert.deepEqual([r.peloOutro, r.naFolha.length], [{ p1: 10000, p2: 0 }, 1]); assert.deepEqual([r.total, r.receita], [r0.total, r0.receita]);
 });
+
+test('gasto em idas: previsto nas datas prováveis, e não um pouco por dia', () => {
+  const idas = [{ desc: 'Lavagem', nomes: ['loja inventada'] }], l = (data, valor = 1000) => ({ ...g(data, valor), desc: 'LOJA INVENTADA' });
+  const dados = (cfg) => base({ a: l('2026-10-25'), b: l('2026-10-25'), c: l('2026-11-05'), d: l('2026-11-28'), e: l('2026-12-08'), h: l('2026-12-28'), o: g('2026-11-10', 6200) }, { historico: '2026-10-21', ...cfg });
+  const v = (cfg) => C.calcular(dados(cfg), { visao: 'p1', dataRef: '2026-12-31', hoje: '2026-12-31' });
+  const antes = v({}), r = v({ idas });
+  assert.equal(r.totais.media, antes.totais.media); assert.equal(r.totais.limiteHoje, antes.totais.limiteHoje);
+  assert.equal(r.idas.length, 1); assert.equal(r.idas[0].porMes, 2); assert.equal(r.idas[0].valor, 1250); assert.equal(antes.idas.length, 0);
+  assert.deepEqual(r.idas[0].datas, ['2027-01-13']); // 31 dias / 2 idas, a partir da última
+  assert.equal(r.totais.mediaDia, 100); assert.equal(r.calendario.find((x) => x.data === '2027-01-12').previsto, 100); assert.equal(r.calendario.find((x) => x.data === '2027-01-13').previsto, 1350);
+  const seg = C.calcular(dados({ idas }), { visao: 'p1', dataRef: '2027-02-01', hoje: '2026-12-31' }).idas[0].datas; assert.equal(seg.length, 2);
+});
