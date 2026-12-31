@@ -1,6 +1,6 @@
-:root{color-scheme:light;--papel:#f3f4ee;--folha:#fff;--tinta:#1c2621;--leve:#5a665f;--linha:#d9ddd3;--marca:#17473a;--marca-t:#fff;--suave:#e6ebe2;
+:root{color-scheme:light;--papel:#f2f5fa;--folha:#fff;--tinta:#1a2230;--leve:#556072;--linha:#dae0ea;--marca:#17473a;--marca-t:#fff;--suave:#e6ecf5;
 --vd:#1f7a45;--vd-t:#fff;--vd-f:#dcefe1;--am:#f0b429;--am-t:#231b00;--am-f:#fbf0cd;--vm:#b3372f;--vm-t:#fff;--vm-f:#f8dfdb;--vd-x:#17653a;--am-x:#7a5800;--vm-x:#a12c25;--f1:#257de0}
-@media(prefers-color-scheme:dark){:root{color-scheme:dark;--papel:#141916;--folha:#1d2420;--tinta:#eef1ec;--leve:#a5afa8;--linha:#343d38;--marca:#8fd3a8;--marca-t:#10211a;--suave:#28312c;
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--papel:#0e131b;--folha:#18202b;--tinta:#eef2f8;--leve:#a5b0c0;--linha:#2f3a4a;--marca:#8fd3a8;--marca-t:#10211a;--suave:#242e3d;
 --vd:#3fae6c;--vd-t:#07190e;--vd-f:#20382a;--am:#eebb3d;--am-t:#231b00;--am-f:#3b3318;--vm:#e4736a;--vm-t:#230604;--vm-f:#432522;--vd-x:#7fd6a1;--am-x:#f0c65c;--vm-x:#f49b93;--f1:#338ced}}
 *{box-sizing:border-box}[hidden]{display:none!important}
 html{-webkit-text-size-adjust:100%}
@@ -14,7 +14,7 @@ button.forte{background:var(--marca);color:var(--marca-t);border-color:var(--mar
 button.perigo{color:var(--vm-x)}button.link{border:0;background:none;text-decoration:underline;text-underline-offset:3px;padding:8px 4px}
 button:disabled{opacity:.55;cursor:default}
 :focus-visible{outline:3px solid var(--marca);outline-offset:2px}
-input,select,textarea{width:100%;min-height:46px;padding:9px 12px;border:1px solid #87928b;border-radius:8px;background:var(--folha);font-size:16px}
+input,select,textarea{width:100%;min-height:46px;padding:9px 12px;border:1px solid #828d9f;border-radius:8px;background:var(--folha);font-size:16px}
 textarea{min-height:120px}input[type=checkbox]{width:22px;min-height:22px;height:22px;flex:none;accent-color:var(--marca)}
 input[type=file]{padding:10px;border-style:dashed}
 label.campo{display:block;margin:0 0 14px;font-weight:550}label.campo>:is(input,select,textarea){margin-top:4px;font-weight:400}
